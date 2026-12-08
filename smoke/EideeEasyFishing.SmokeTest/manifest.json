@@ -1,0 +1,15 @@
+﻿{
+  "Name": "Eidee Easy Fishing Smoke Test",
+  "Author": "EideeHi",
+  "Version": "1.0.0",
+  "Description": "In-game smoke checks for Eidee Easy Fishing. Does nothing unless the game is launched with --eef-smoke-run.",
+  "UniqueID": "net.eidee.stardew_valley.easy_fishing.smoke_test",
+  "EntryDll": "EideeEasyFishing.SmokeTest.dll",
+  "MinimumApiVersion": "4.0.0",
+  "Dependencies": [
+    {
+      "UniqueID": "net.eidee.stardew_valley.easy_fishing",
+      "IsRequired": true
+    }
+  ]
+}

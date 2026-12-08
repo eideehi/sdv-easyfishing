@@ -1,0 +1,14 @@
+{
+  "description": "main at v1.4.0: every listed check passes (cast driver, first manual cast and catch in the world and each festival, contest screenshots), with these exceptions by design: harness_language_applied is SKIP unless the session passes --lang (then PASS); selftest_timeout always FAILs with a timeout. selftest_hang never completes and is not listed.",
+  "expected": {
+    "harness_guards_active": "PASS",
+    "selftest_timeout": "FAIL",
+    "harness_language_applied": "SKIP",
+    "cast_driver_lands_partial_power": "PASS",
+    "world_first_cast_and_catch": "PASS",
+    "fair_first_cast_and_catch": "PASS",
+    "fair_contest_scene_captured": "PASS",
+    "ice_first_cast_and_catch": "PASS",
+    "ice_contest_scene_captured": "PASS"
+  }
+}

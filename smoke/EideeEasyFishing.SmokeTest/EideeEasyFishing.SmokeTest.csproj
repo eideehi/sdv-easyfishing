@@ -1,0 +1,26 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>EideeEasyFishing.SmokeTest</AssemblyName>
+    <RootNamespace>EideeEasyFishing.SmokeTest</RootNamespace>
+    <Version>1.0.0</Version>
+    <TargetFramework>net6.0</TargetFramework>
+
+    <!-- The smoke mod is installed only into the isolated smoke mods folder by the smoke launcher.
+         Never deploy it into the game's regular Mods folder and never package it for release. -->
+    <EnableModDeploy>false</EnableModDeploy>
+    <EnableModZip>false</EnableModZip>
+    <EnableHarmony>true</EnableHarmony>
+  </PropertyGroup>
+
+  <!-- Resolve the Stardew Valley install path from the SDV_GAME_DIR environment variable.
+       ModBuildConfig only reads the 'GamePath' property, so bridge the env var here. When
+       SDV_GAME_DIR is unset this is a no-op, and ModBuildConfig's autodetection runs as usual. -->
+  <PropertyGroup Condition="'$(GamePath)' == '' AND '$(SDV_GAME_DIR)' != ''">
+    <GamePath>$(SDV_GAME_DIR)</GamePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Pathoschild.Stardew.ModBuildConfig" Version="4.1.1" />
+  </ItemGroup>
+</Project>

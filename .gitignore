@@ -353,3 +353,6 @@ MigrationBackup/
 .agents/
 .claude/
 skills-lock.json
+
+# In-game smoke run results (scripts/smoke-run.sh)
+smoke/runs/
