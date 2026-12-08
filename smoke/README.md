@@ -14,17 +14,18 @@ The smoke mod has no compile-time reference to Eidee Easy Fishing. It finds the 
 ## Running
 
 ```sh
-# One launch: world checks, then the Fair, then the ice contest.
-scripts/smoke-run.sh --session harness,world-recast,fair,ice --profile main
+# One launch: world checks, gameplay, then the Fair, then the ice contest.
+scripts/smoke-run.sh --session harness,world-recast,gameplay,fair,ice --profile main
 
 # A build from another checkout. Read "Contributor code" under the safety model first.
 scripts/smoke-run.sh --mod-checkout /path/to/checkout --session harness,world-recast,fair,ice
 ```
 
 - Each `--session` is one game launch. List check ids or group tags, separated by commas. The guard check `harness_guards_active` always runs first. Several sessions in one invocation run one after another (for controls, or to split a run).
+- `gameplay` selects every normal-fishing check (finer tags: `stop`, `cancel`, `regression`). Use a finer tag or a check id to re-run only what a fix touched.
 - `--profile NAME` compares each check with `smoke/profiles/NAME.json` and reports "as expected" or "MISMATCH". A mismatch gives exit 1, and so does any FAIL, even an expected one.
 - Both festivals run in one launch. The Fair runs first. Before the ice contest, the smoke hands over from the Fair (see "Festival hand-over" below). A session with only `ice` enters the ice contest directly.
-- `--session CHECKS@config.json` runs that launch with the given `config.json` for the mod under test. Without one, the mod starts with a fresh default config. The cast checks set the options they need in memory and restore them afterwards. They never write the config file.
+- `--session CHECKS@config.json` runs that launch with the given `config.json` for the mod under test. Without one, the mod starts with a fresh default config. The recast checks set the options they need in memory and restore them afterwards. They never write the config file.
 - `--lang en|ja|zh` sets the game language at the title screen for every launch. `harness_language_applied` checks it.
 - `--deadline-sec N` (default 600) bounds a launch after the world is ready. `--startup-sec N` (default 180) bounds the wait for the world.
 - `--accept-build-changes` lets a checkout build even when its build files differ from `main` (see the safety model).
@@ -35,7 +36,7 @@ Exit status (the highest of all sessions): `0` every check passed or was skipped
 
 ### Expected outcomes per build
 
-`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for `main` at v1.4.0. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
+`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for `main` at v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
 
 ### Self-tests and controls
 
@@ -43,7 +44,10 @@ Exit status (the highest of all sessions): `0` every check passed or was skipped
 scripts/smoke-run.sh --session selftest_timeout,harness   # timeout, cleanup, then the next checks run
 scripts/smoke-run.sh --session selftest_hang              # the launcher's deadline kill and restore
 scripts/smoke-run.sh --selftest-guard-fail --session harness   # guard failure: quits at the title screen, exit 1
+scripts/smoke-run.sh --session control_auto_recast_off,harness,world_recast_continues   # negative control
 ```
+
+With `control_auto_recast_off`, automatic recasting stays off in that launch. `world_recast_continues` and the stamina, stop-time and movement stop checks must then fail and the cast driver must still pass. Judge that session by hand, not against a profile.
 
 ## Safety model
 
@@ -70,14 +74,28 @@ scripts/smoke-run.sh --selftest-guard-fail --session harness   # guard failure: 
 | --- | --- | --- |
 | `harness_guards_active` | always, `harness` | Every guard is installed and passed its title-screen test, saving on a new day and the focus pause are off, and the window is minimized. |
 | `harness_language_applied` | `harness` | The language given with `--lang` is the game's and SMAPI's language. SKIP without `--lang`. |
-| `cast_driver_lands_partial_power` | `harness`, `cast` | With the window minimized, a simulated manual cast at the Beach pier (83,40) facing south releases near its partial target power (0.5) and lands on fishable water, and no simulated input is left behind. |
+| `cast_driver_lands_partial_power` | `harness`, `cast` | With the window minimized, a simulated manual cast at the Beach pier (83,40) facing south releases near its partial target power (0.5) and lands on fishable water, and no simulated input is left behind. This is the positive control for every recast check. |
 | `world_first_cast_and_catch` | `world-recast` | At the Beach spot, with the window minimized throughout, a manual cast at partial power lands on fishable water and its first catch completes. |
+| `world_recast_continues` | `gameplay`, `regression` | After one manual cast and its catch at the Beach, at least two automatic casts land. The released power is not compared, so it passes on any build that recasts. |
+| `stamina_stop_opens_game_menu` | `gameplay`, `stop` | From an armed loop at the Beach (first catch done, one automatic cast seen), stamina is set to the cost of one cast. The loop stops, the game menu opens, the stamina notice shows, no further cast starts and the player is not exhausted. |
+| `stop_time_stops_recast` | `gameplay`, `stop` | From an armed loop, the stop time is set to the next 10-minute mark. No cast starts once the clock reaches it, the loop stops with the game menu open and the stop-time notice shows. |
+| `movement_stops_recast` | `gameplay`, `stop` | From an armed loop, simulated movement input walks the player east along the pier between two casts. The loop stops with the build's no-water notice and no further cast starts. |
+| `landed_movement_cancels_loop` | `gameplay`, `cancel` | A movement key pressed after the cast has landed disarms the loop with the manual-stop notice. |
+| `treasure_auto_collected` | `gameplay`, `regression` | With treasure guaranteed through the mod's option, putting the caught fish away opens the treasure, and its items reach the inventory with no menu left open. Junk catches, which skip the minigame where treasure is decided, are put away and the cast repeated. |
+| `toggle_hotkey_disables_mod` | `gameplay`, `regression` | The mod's toggle key, pressed with an armed loop, turns the mod off and disarms the loop. A second press turns the mod on again. The key writes the mod's `config.json` in `Mods-smoke`, which the launcher resets every run. |
 | `fair_first_cast_and_catch` | `fair` | At the Stardew Valley Fair, entered through the fishing booth question with 50g, a manual cast through the minigame's key handler lands on the pond and its first catch completes. |
 | `fair_contest_scene_captured` | `fair` | A screenshot of the fishing minigame. The captured frame itself must show the minigame running with no fade. FAIL if no such frame is captured. |
 | `ice_first_cast_and_catch` | `ice` | After the festival hand-over when the Fair ran first, the Festival of Ice is entered through the host's question and the main event. The smoke places the player on the tile facing an ice hole (70,33), and a manual cast lands in the hole and its first catch completes. |
 | `ice_contest_scene_captured` | `ice` | A screenshot of the ice fishing contest, with the same rule for the captured frame. |
+| `control_auto_recast_off` | `control` (by id only) | Keeps automatic recasting off in this launch's recast scenarios, as a negative control. |
 | `selftest_timeout` | `selftest` (by id only) | Leaves a held button, the input simulator hook and a changed mod option behind, then exceeds its 2 s timeout. It is reported as FAIL `timeout`, the cleanup message shows what was released and restored, and the next check runs. |
 | `selftest_hang` | `selftest` (by id only) | Never finishes and has no timeout, for the launcher's deadline kill and restore. |
+
+How the gameplay checks set up and measure:
+
+- Every check sets up its own state: it goes to its spot (closing any menu left open, which the notes name), selects a rod, fills the stamina and sets the mod options it needs in memory. A check that catches gets extra inventory room, and the inventory is put back exactly afterwards. A stop or cancel check first requires the loop to be armed on the rod in the player's hands. Afterwards the options, stamina and held bite are put back.
+- Some checks hold the bite off: while such a check runs, the landed bobber's bite time is pushed out on every tick, so the bobber stays in the water.
+- Key presses (movement keys, the toggle key) reach the mod through SMAPI's own `ButtonPressed` event. SMAPI raises that event only while the game window is active, so the smoke raises it itself while the window stays minimized; the game itself does not see such a press. Moving the player uses the game's input simulator instead, so the game walks the player.
 
 How the cast checks measure:
 

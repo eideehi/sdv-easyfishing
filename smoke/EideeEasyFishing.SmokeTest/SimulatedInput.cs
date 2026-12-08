@@ -62,13 +62,19 @@ namespace EideeEasyFishing.SmokeTest
     }
 
     /// <summary>
-    /// Presses the use-tool button once through the game's own input simulator hook. The game
-    /// reads this hook only inside its world control update, which also runs while the window is
-    /// inactive as long as a simulator is set.
+    /// Presses the use-tool button once, or holds and releases the move-right direction, through
+    /// the game's own input simulator hook. The game reads this hook only inside its world control
+    /// update, which also runs while the window is inactive as long as a simulator is set.
     /// </summary>
     internal sealed class SmokeInputSimulator : IInputSimulator
     {
         public bool PressUseTool { get; set; }
+
+        /// <summary>Holds the move-right direction on every update the player can move while set.</summary>
+        public bool HoldMoveRight { get; set; }
+
+        /// <summary>Releases the move-right direction on the next update.</summary>
+        public bool ReleaseMoveRight { get; set; }
 
         public void SimulateInput(ref bool actionButtonPressed, ref bool switchToolButtonPressed, ref bool useToolButtonPressed, ref bool useToolButtonReleased, ref bool addItemToInventoryButtonPressed, ref bool cancelButtonPressed, ref bool moveUpPressed, ref bool moveRightPressed, ref bool moveLeftPressed, ref bool moveDownPressed, ref bool moveUpReleased, ref bool moveRightReleased, ref bool moveLeftReleased, ref bool moveDownReleased, ref bool moveUpHeld, ref bool moveRightHeld, ref bool moveLeftHeld, ref bool moveDownHeld)
         {
@@ -76,6 +82,19 @@ namespace EideeEasyFishing.SmokeTest
             {
                 useToolButtonPressed = true;
                 PressUseTool = false;
+            }
+            if (HoldMoveRight)
+            {
+                // A direction held while the player cannot move (during a cast) builds up the
+                // game's repeat counter, which then takes the place of walking; so the direction
+                // is held only while the player can move and released otherwise.
+                if (Game1.player?.CanMove == true) moveRightHeld = true;
+                else moveRightReleased = true;
+            }
+            if (ReleaseMoveRight)
+            {
+                moveRightReleased = true;
+                ReleaseMoveRight = false;
             }
         }
     }

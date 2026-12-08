@@ -86,7 +86,7 @@ namespace EideeEasyFishing.SmokeTest
             return SceneCaptured(context, context.Facts.Scenario(IceScenario), "ice-fishing-contest", "ice_first_cast_and_catch");
         }
 
-        private static IEnumerable<object> GoToBeach(StepResult result)
+        internal static IEnumerable<object> GoToBeach(StepResult result)
         {
             if (!Scenarios.TryEquipRod(out string rodDetail))
             {
@@ -146,10 +146,10 @@ namespace EideeEasyFishing.SmokeTest
 
         /// <summary>
         /// Sets up the scenario, turns on the options that catch and recast without input, makes
-        /// the first manual cast and waits for its catch. The scenario records the outcome
-        /// for the checks that follow.
+        /// the first manual cast and waits for its catch. The scenario records the cast for the
+        /// checks that follow.
         /// </summary>
-        private static IEnumerable<object> FirstCastAndCatch(CheckContext context, RecastScenario scenario, CastRoute route, float targetPower, Func<StepResult, IEnumerable<object>> setUp, StepResult result)
+        internal static IEnumerable<object> FirstCastAndCatch(CheckContext context, RecastScenario scenario, CastRoute route, float targetPower, Func<StepResult, IEnumerable<object>> setUp, StepResult result)
         {
             scenario.Problem = null;
             scenario.Attempted = true;
@@ -176,7 +176,7 @@ namespace EideeEasyFishing.SmokeTest
                 yield break;
             }
 
-            string optionError = Scenarios.ApplyRecastOptions(mod, context.Cleanup);
+            string optionError = Scenarios.ApplyRecastOptions(mod, context.Cleanup, !context.Facts.AutoRecastForcedOff);
             if (optionError != null)
             {
                 scenario.Problem = optionError;
@@ -205,6 +205,7 @@ namespace EideeEasyFishing.SmokeTest
                 result.Notes.Insert(0, castProblem);
                 yield break;
             }
+            scenario.ManualCast = manual;
 
             context.Note("waiting for the first catch");
             var wait = new WaitResult();

@@ -399,6 +399,21 @@ catalog_file="$first_run_dir/check-catalog.txt"
 sms_read_catalog "$smoke_project_dir/CheckCatalog.cs" >"$catalog_file" ||
     refuse "could not read the smoke check catalog from $smoke_project_dir/CheckCatalog.cs"
 
+# Translation-key completeness of the mod under test, once per invocation. It is
+# reported as the check i18n_keys_complete in every session; a FAIL never stops
+# the run.
+i18n_output="$("$script_dir/check-i18n.sh" "$mod_project_dir" 2>&1)" && i18n_rc=0 || i18n_rc=$?
+printf '%s\n' "$i18n_output" >"$first_run_dir/i18n-check.txt"
+if (( i18n_rc == 0 )); then
+    i18n_status="PASS"
+else
+    i18n_status="FAIL"
+fi
+i18n_summary="$(paste -sd';' <<<"$i18n_output" | sed 's/;/; /g')"
+[[ -n "$i18n_summary" ]] || i18n_summary="no locale files"
+(( i18n_rc <= 1 )) || i18n_summary="could not check: $i18n_summary"
+echo "i18n_keys_complete $i18n_status: $i18n_summary"
+
 # Mods/ is snapshotted before the builds and compared after them, even when a
 # build fails, so a build that deploys despite the flags is caught before any
 # launch.
@@ -529,6 +544,17 @@ results=()
 safety_problems=()
 stop_sessions="no"
 
+# Prints the session's i18n_keys_complete line, records it for the profile
+# comparison, and raises the session's exit code (run_session's local "code")
+# to 1 on a FAIL.
+report_i18n_check() {
+    echo "  i18n_keys_complete $i18n_status: $i18n_summary"
+    printf 'i18n_keys_complete %s\n' "$i18n_status" >"$run_dir/launcher-checks.txt"
+    if [[ "$i18n_status" == "FAIL" ]] && (( code < 1 )); then
+        code=1
+    fi
+}
+
 # Prints the SMAPI-* files in ErrorLogs that the current run wrote: new ones
 # and pre-run ones that now differ from their backups.
 run_smapi_logs() {
@@ -582,9 +608,10 @@ run_inactive_selftest() {
     else
         code=1
     fi
+    report_i18n_check
     (( finish_code > code )) && code=$finish_code
     session_code=$code
-    session_line="outcome $outcome; safety: $finish_note; $report"
+    session_line="outcome $outcome; safety: $finish_note; $report; i18n_keys_complete $i18n_status"
 }
 
 run_session() {
@@ -735,10 +762,11 @@ run_session() {
         jq -e '.complete != true and ((.reason // "") | tostring | startswith("harness_guards:"))' "$run_dir/out/summary.json" >/dev/null 2>&1; then
         session_guard_failed="yes"
     fi
+    report_i18n_check
     local profile_note=""
     if [[ -n "$profile" ]]; then
         if [[ -f "$run_dir/out/summary.json" ]] && jq -e 'type == "object"' "$run_dir/out/summary.json" >/dev/null 2>&1; then
-            if sms_compare_profile "$run_dir/out/summary.json" "$profile" "$run_dir/expected-checks.txt" >"$run_dir/profile-comparison.txt"; then
+            if sms_compare_profile "$run_dir/out/summary.json" "$profile" "$run_dir/expected-checks.txt" "$run_dir/launcher-checks.txt" >"$run_dir/profile-comparison.txt"; then
                 :
             else
                 (( code < 1 )) && code=1
@@ -754,7 +782,7 @@ run_session() {
     [[ "$outcome" == "exited" ]] || code=3
     (( finish_code > code )) && code=$finish_code
     session_code=$code
-    session_line="outcome $outcome; safety: $finish_note; $(tail -n 1 <<<"$eval_out")$profile_note"
+    session_line="outcome $outcome; safety: $finish_note; $(tail -n 1 <<<"$eval_out"); i18n_keys_complete $i18n_status$profile_note"
 }
 
 for i in "${!run_ids[@]}"; do
@@ -771,6 +799,7 @@ for i in "${!run_ids[@]}"; do
         echo "config=${session_configs[$i]:-none}"
         echo "exit_code=$session_code"
         echo "result=$session_line"
+        echo "i18n_keys_complete=$i18n_status: $i18n_summary"
         if [[ -f "$run_dir/out/summary.json" ]]; then
             jq -r '"summary: complete=\(.complete) checks=\((.checks // []) | length) failed=\([(.checks // [])[] | select(.status == "FAIL") | .id] | join(",")) refused=\((.refused // []) | join(","))"' \
                 "$run_dir/out/summary.json" 2>/dev/null || echo "summary: unreadable"

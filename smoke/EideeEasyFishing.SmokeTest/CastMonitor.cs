@@ -49,6 +49,18 @@ namespace EideeEasyFishing.SmokeTest
         }
     }
 
+    /// <summary>What the rod was told when a catch was pulled out of the water.</summary>
+    internal sealed class PullRecord
+    {
+        public int Tick { get; init; }
+        public string FishId { get; init; }
+        public bool WasPerfect { get; init; }
+        public bool FromFishPond { get; init; }
+        public bool TreasureCaught { get; init; }
+
+        public string Describe() => $"pull tick={Tick} fish={FishId} perfect={WasPerfect} fromFishPond={FromFishPond} treasure={TreasureCaught}";
+    }
+
     /// <summary>
     /// Records every cast attempt of the local player's fishing rod. Every way a cast starts
     /// (the player's tool input, the Fair minigame, a mod calling the rod directly) goes through
@@ -69,6 +81,18 @@ namespace EideeEasyFishing.SmokeTest
 
         public static IReadOnlyList<CastRecord> All => Records;
 
+        // A bite time far beyond any check's length.
+        private const float HeldOffBiteMs = 1e9f;
+
+        /// <summary>
+        /// While set, the landed bobber of the player's rod never gets a bite: its bite time is
+        /// pushed out on every update tick.
+        /// </summary>
+        public static bool HoldBiteOff { get; set; }
+
+        /// <summary>The newest catch pulled out of the water by the player's rod, or null.</summary>
+        public static PullRecord LastPull { get; private set; }
+
         public static void Install(Harmony harmony, InputDriver input)
         {
             _input = input;
@@ -86,6 +110,31 @@ namespace EideeEasyFishing.SmokeTest
             catch (Exception ex)
             {
                 InstallError = $"the cast monitor could not be installed: {ex.GetType().Name}: {ex.Message}";
+            }
+
+            try
+            {
+                var pull = AccessTools.Method(typeof(FishingRod), nameof(FishingRod.pullFishFromWater));
+                if (pull == null) return;
+                harmony.Patch(pull, prefix: new HarmonyMethod(typeof(CastMonitor), nameof(PullFishFromWaterPrefix)));
+            }
+            catch
+            {
+                // A missing recorder shows up as a missing pull in the check that reports it.
+            }
+        }
+
+        // Runs inside the game's catch code, so it must never throw.
+        private static void PullFishFromWaterPrefix(FishingRod __instance, string fishId, bool treasureCaught, bool wasPerfect, bool fromFishPond)
+        {
+            try
+            {
+                if (!ReferenceEquals(__instance, Game1.player?.CurrentTool)) return;
+                LastPull = new PullRecord { Tick = Game1.ticks, FishId = fishId, WasPerfect = wasPerfect, FromFishPond = fromFishPond, TreasureCaught = treasureCaught };
+            }
+            catch
+            {
+                // A missed record shows up in the check that needed it.
             }
         }
 
@@ -113,6 +162,11 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>Fills in the newest attempt from the rod's state. Called once per update tick.</summary>
         public static void Update()
         {
+            if (HoldBiteOff && Game1.player?.CurrentTool is FishingRod held && held.isFishing && !held.isNibbling && !held.hit)
+            {
+                held.timeUntilFishingBite = HeldOffBiteMs;
+            }
+
             if (Game1.player?.CurrentTool is FishingRod current)
             {
                 if (current.isTimingCast && !_wasTimingCast) TimingCastStarts++;
@@ -156,6 +210,12 @@ namespace EideeEasyFishing.SmokeTest
                 record.Caught = true;
                 record.CaughtItem = rod.whichFish?.QualifiedItemId;
             }
+        }
+
+        /// <summary>The attempts after the given one, in order.</summary>
+        public static IEnumerable<CastRecord> After(CastRecord record)
+        {
+            return Records.Where(candidate => candidate.Index > record.Index);
         }
     }
 }

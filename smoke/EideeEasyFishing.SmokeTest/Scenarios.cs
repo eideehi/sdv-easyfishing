@@ -25,7 +25,7 @@ namespace EideeEasyFishing.SmokeTest
     }
 
     /// <summary>
-    /// A fishing scenario shared by the checks of one session: whether the first manual cast
+    /// A fishing scenario shared by the checks of one session: the first manual cast, whether it
     /// landed and caught a fish, and whether the contest is still running when there is one.
     /// </summary>
     internal sealed class RecastScenario
@@ -36,6 +36,9 @@ namespace EideeEasyFishing.SmokeTest
         }
 
         public string Name { get; }
+
+        /// <summary>The first manual cast, as the cast monitor recorded it.</summary>
+        public CastRecord ManualCast { get; set; }
 
         /// <summary>Whether the scenario's first cast and catch check ran in this launch.</summary>
         public bool Attempted { get; set; }
@@ -239,12 +242,12 @@ namespace EideeEasyFishing.SmokeTest
         /// the cast power left to the player, no bubble aiming and no stop time. The previous
         /// values are restored by the cleanup list.
         /// </summary>
-        public static string ApplyRecastOptions(ModAccess mod, CleanupList cleanup)
+        public static string ApplyRecastOptions(ModAccess mod, CleanupList cleanup, bool autoRecast)
         {
             return ApplyOptions(mod, cleanup, new (string, object)[]
             {
                 ("Enabled", true),
-                ("AutoRecast", true),
+                ("AutoRecast", autoRecast),
                 ("AlwaysMaxCastPower", false),
                 ("CastAtFishingBubbles", false),
                 ("StopAutoRecastAtTime", 0),
@@ -328,23 +331,37 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>Warps to the Beach fishing spot facing the water and waits until the player can act.</summary>
         public static IEnumerable<object> GoToBeachSpot(StepResult result)
         {
+            return GoToSpot(BeachLocation, BeachSpotTile, FacingDown, BeachNearTargetTile, result);
+        }
+
+        /// <summary>
+        /// Warps to a fishing spot, waits until the player can act there, faces the water and
+        /// checks that the short cast's target tile is fishable.
+        /// </summary>
+        public static IEnumerable<object> GoToSpot(string locationName, Point tile, int facing, Point target, StepResult result)
+        {
             var wait = new WaitResult();
-            if (Game1.currentLocation?.Name != BeachLocation || Game1.player.TilePoint != BeachSpotTile)
+            if (Game1.activeClickableMenu != null)
             {
-                Game1.warpFarmer(BeachLocation, BeachSpotTile.X, BeachSpotTile.Y, FacingDown);
+                result.Notes.Add($"closed a leftover {Game1.activeClickableMenu.GetType().Name}");
+                Game1.exitActiveMenu();
             }
-            foreach (object step in Wait.Until(() => Game1.currentLocation?.Name == BeachLocation && !Game1.isWarping && !Game1.globalFade && Context.IsPlayerFree && Game1.player.TilePoint == BeachSpotTile, WarpTimeoutMs, wait)) yield return step;
-            result.Notes.Add(wait.Describe($"the player at {BeachLocation} ({BeachSpotTile.X},{BeachSpotTile.Y})", WarpTimeoutMs));
+            if (Game1.currentLocation?.Name != locationName || Game1.player.TilePoint != tile)
+            {
+                Game1.warpFarmer(locationName, tile.X, tile.Y, facing);
+            }
+            foreach (object step in Wait.Until(() => Game1.currentLocation?.Name == locationName && !Game1.isWarping && !Game1.globalFade && Context.IsPlayerFree && Game1.player.TilePoint == tile, WarpTimeoutMs, wait)) yield return step;
+            result.Notes.Add(wait.Describe($"the player at {locationName} ({tile.X},{tile.Y})", WarpTimeoutMs));
             if (!wait.Met)
             {
-                result.Notes.Add($"location={Game1.currentLocation?.Name ?? "none"} tile=({Game1.player.TilePoint.X},{Game1.player.TilePoint.Y}) playerFree={Context.IsPlayerFree}");
+                result.Notes.Add($"location={Game1.currentLocation?.Name ?? "none"} tile=({Game1.player.TilePoint.X},{Game1.player.TilePoint.Y}) playerFree={Context.IsPlayerFree} event={Game1.CurrentEvent?.id ?? "none"} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"}");
                 yield break;
             }
 
-            Game1.player.faceDirection(FacingDown);
+            Game1.player.faceDirection(facing);
             Game1.player.Halt();
-            bool fishable = Game1.currentLocation.isTileFishable(BeachNearTargetTile.X, BeachNearTargetTile.Y);
-            result.Notes.Add($"near cast target ({BeachNearTargetTile.X},{BeachNearTargetTile.Y}) fishable={fishable}");
+            bool fishable = Game1.currentLocation.isTileFishable(target.X, target.Y);
+            result.Notes.Add($"near cast target ({target.X},{target.Y}) fishable={fishable}");
             result.Ok = fishable;
         }
 

@@ -1024,11 +1024,12 @@ if [[ "$rc1" == 2 && "$out1" == *"refused: --lang must be exactly en, ja or zh (
     ok
 else bad "rc1=$rc1 rc=$last_rc"; fi
 
-begin "profile: the real main.json is valid and lists only catalog ids"
+begin "profile: the real main.json is valid and lists only catalog or launcher check ids"
 sms_read_catalog "$repo_root/smoke/EideeEasyFishing.SmokeTest/CheckCatalog.cs" >"$tmp_root/catalog.txt" || abort "cannot read the real catalog"
 profiles_ok=1
 sms_validate_profile "$repo_root/smoke/profiles/main.json" || profiles_ok=0
 while IFS= read -r id; do
+    [[ "$id" == "i18n_keys_complete" ]] && continue
     grep -q "^check $id " "$tmp_root/catalog.txt" || { echo "  main.json lists $id, not in the catalog"; profiles_ok=0; }
 done < <(jq -r '.expected | keys[]' "$repo_root/smoke/profiles/main.json")
 if (( profiles_ok == 1 )); then ok; else bad "invalid profile shape or ids"; fi
@@ -1039,7 +1040,8 @@ STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="harness_language_applied=SKIP" \
     run_launcher set --mod-checkout "$checkout" --profile main --session harness
 rd="$(the_run_dir)"
 if [[ "$last_rc" == 0 ]] && out_has "as expected harness_language_applied: SKIP" &&
-    out_has "profile: matches profile (3 checks as expected, 0 of them expected FAILs)" &&
+    out_has "as expected i18n_keys_complete: PASS" &&
+    out_has "profile: matches profile (4 checks as expected, 0 of them expected FAILs)" &&
     grep -q '^profile: matches profile' "$rd/profile-comparison.txt" && grep -q 'matches profile' "$rd/result.txt" &&
     grep -q "^profile=$repo_root/smoke/profiles/main.json$" "$rd/session.txt"; then
     ok
@@ -1055,7 +1057,7 @@ make_fixture
 STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="harness_language_applied=SKIP,selftest_timeout=FAIL" \
     run_launcher set --mod-checkout "$checkout" --profile "$repo_root/smoke/profiles/main.json" --session harness,selftest_timeout
 if [[ "$last_rc" == 1 ]] && out_has "as expected selftest_timeout: FAIL" &&
-    out_has "profile: matches profile (4 checks as expected, 1 of them expected FAILs)"; then
+    out_has "profile: matches profile (5 checks as expected, 1 of them expected FAILs)"; then
     ok
 else bad "rc=$last_rc"; fi
 
@@ -1118,6 +1120,62 @@ if [[ "$rcs" == "222" ]] && [[ ! -s "$stub_state/dotnet.log" && ! -s "$stub_stat
     [[ -z "$(ls -A "$runs")" ]]; then
     ok
 else bad "codes=$rcs"; fi
+
+begin "i18n: complete locales exit 0"
+mkdir -p -- "$tmp_root/i18n-mod/i18n"
+printf '{"a":"A","b":"B","c":"C"}\n' >"$tmp_root/i18n-mod/i18n/default.json"
+printf '{"a":"x","b":"y","c":"z"}\n' >"$tmp_root/i18n-mod/i18n/ja.json"
+printf '\xef\xbb\xbf{"a":"x","b":"y","c":"z","extra":"e"}\n' >"$tmp_root/i18n-mod/i18n/zh.json"
+i18n_out="$("$script_dir/check-i18n.sh" "$tmp_root/i18n-mod")"; i18n_rc=$?
+if [[ "$i18n_rc" == 0 && "$i18n_out" == $'ja: complete\nzh: complete' ]]; then ok; else bad "rc=$i18n_rc out=$i18n_out"; fi
+
+begin "i18n: missing keys exit 1 with the exact list"
+printf '{"b":"y"}\n' >"$tmp_root/i18n-mod/i18n/ja.json"
+set +e; i18n_out="$("$script_dir/check-i18n.sh" "$tmp_root/i18n-mod")"; i18n_rc=$?; set -e
+if [[ "$i18n_rc" == 1 && "$i18n_out" == $'ja: missing 2 keys: a, c\nzh: complete' ]]; then ok; else bad "rc=$i18n_rc out=$i18n_out"; fi
+
+begin "i18n: malformed input exits 2"
+printf '{"a": \n' >"$tmp_root/i18n-mod/i18n/ja.json"
+set +e; "$script_dir/check-i18n.sh" "$tmp_root/i18n-mod" >/dev/null 2>&1; rc1=$?
+"$script_dir/check-i18n.sh" "$tmp_root/no-such-mod" >/dev/null 2>&1; rc2=$?
+printf '[1]\n' >"$tmp_root/i18n-mod/i18n/default.json"
+"$script_dir/check-i18n.sh" "$tmp_root/i18n-mod" >/dev/null 2>&1; rc3=$?; set -e
+if [[ "$rc1$rc2$rc3" == "222" ]]; then ok; else bad "codes=$rc1$rc2$rc3"; fi
+
+begin "i18n: the launcher reports a FAIL, still launches every session, and exits 1"
+make_fixture
+printf '{"only":"x"}\n' >"$checkout/EideeEasyFishing/i18n/xx.json"
+STUB_GAME_MODE=pass run_launcher set --mod-checkout "$checkout" --session harness --session harness
+rd="$(the_run_dir)"
+if [[ "$last_rc" == 1 && "$(grep -c 'Start-Process' "$stub_state/powershell.log")" == 2 ]] &&
+    [[ "$(grep -c '^  i18n_keys_complete FAIL: ' "$tmp_root/last.out")" == 2 ]] && out_has "xx: missing" &&
+    grep -q '^i18n_keys_complete FAIL$' "$rd/launcher-checks.txt" && grep -q '^i18n_keys_complete=FAIL: ' "$rd/result.txt" &&
+    out_has "Safety comparison: OK"; then
+    ok
+else bad "rc=$last_rc"; fi
+
+begin "i18n: a profile that expects the FAIL matches; one that expects PASS mismatches"
+jq '.expected.i18n_keys_complete = "FAIL" | .expected.harness_language_applied = "SKIP"' "$repo_root/smoke/profiles/main.json" >"$tmp_root/i18n-fail-profile.json"
+jq '.expected.i18n_keys_complete = "PASS" | .expected.harness_language_applied = "SKIP"' "$repo_root/smoke/profiles/main.json" >"$tmp_root/i18n-pass-profile.json"
+make_fixture
+STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="harness_language_applied=SKIP" \
+    run_launcher set --mod-checkout "$checkout" --profile "$tmp_root/i18n-fail-profile.json" --session harness
+rc1=$last_rc
+out1="$(cat "$tmp_root/last.out")"
+make_fixture
+STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="harness_language_applied=SKIP" \
+    run_launcher set --mod-checkout "$checkout" --profile "$tmp_root/i18n-pass-profile.json" --session harness
+if [[ "$rc1" == 1 && "$out1" == *"as expected i18n_keys_complete: FAIL"* && "$out1" == *"profile: matches profile (4 checks as expected, 1 of them expected FAILs)"* ]] &&
+    [[ "$last_rc" == 1 ]] && out_has "MISMATCH i18n_keys_complete: expected PASS, got FAIL"; then
+    ok
+else bad "rc1=$rc1 rc=$last_rc"; fi
+rm -f -- "$checkout/EideeEasyFishing/i18n/xx.json"
+
+begin "i18n: complete locales report PASS and keep exit 0"
+make_fixture
+STUB_GAME_MODE=pass run_launcher set --mod-checkout "$checkout" --session harness
+want_line="  i18n_keys_complete PASS: $("$script_dir/check-i18n.sh" "$checkout/EideeEasyFishing" | paste -sd';' | sed 's/;/; /g')"
+if [[ "$last_rc" == 0 ]] && grep -qxF -- "$want_line" "$tmp_root/last.out" && ! out_has "missing"; then ok; else bad "rc=$last_rc want=[$want_line]"; fi
 
 begin "run: a stray save is reported first, not deleted, and stops the next session"
 make_fixture

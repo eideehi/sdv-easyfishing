@@ -29,6 +29,9 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>The mod's entry class name, for messages.</summary>
         public string TypeName => _mod.GetType().FullName;
 
+        /// <summary>The mod's own translations, so expected texts come from the deployed i18n files.</summary>
+        public ITranslationHelper Translation => (_mod as IMod)?.Helper?.Translation;
+
         /// <summary>
         /// Finds the mod instance through SMAPI's mod registry: the registry entry exposes the
         /// loaded instance through its <c>Mod</c> property.

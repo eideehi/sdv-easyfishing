@@ -929,10 +929,12 @@ sms_validate_profile() {
 # Compares every check of <summary> and every selected check (sms_expected_checks
 # output in <expected_file>) with <profile>. Prints one line per check
 # ("as expected" or "MISMATCH (expected X, got Y)"; a check missing from the
-# profile or from the summary is a mismatch), then a totals line. Returns 0
-# when every check matches the profile, 1 otherwise.
+# profile or from the summary is a mismatch), then a totals line. <launcher_checks>
+# (optional) holds "<id> <STATUS>" lines of checks the launcher runs itself,
+# such as i18n_keys_complete; each is compared only when the profile lists it.
+# Returns 0 when every check matches the profile, 1 otherwise.
 sms_compare_profile() {
-    local summary="$1" profile="$2" expected_file="$3" id got want mismatches=0 matched=0 expected_fails=0
+    local summary="$1" profile="$2" expected_file="$3" launcher_checks="${4:-}" id got want mismatches=0 matched=0 expected_fails=0
     local -A seen=()
     local -a ids=()
     while IFS= read -r id; do
@@ -955,6 +957,21 @@ sms_compare_profile() {
             mismatches=$((mismatches + 1))
         fi
     done
+    if [[ -n "$launcher_checks" && -f "$launcher_checks" ]]; then
+        while read -r id got; do
+            [[ -n "$id" ]] || continue
+            want="$(jq -r --arg id "$id" '.expected[$id] // "unlisted"' "$profile")"
+            [[ "$want" == "unlisted" ]] && continue
+            if [[ "$got" == "$want" ]]; then
+                echo "as expected $id: $got"
+                matched=$((matched + 1))
+                [[ "$got" == "FAIL" ]] && expected_fails=$((expected_fails + 1))
+            else
+                echo "MISMATCH $id: expected $want, got $got"
+                mismatches=$((mismatches + 1))
+            fi
+        done <"$launcher_checks"
+    fi
     if (( mismatches == 0 )); then
         echo "profile: matches profile ($matched checks as expected, $expected_fails of them expected FAILs)"
         return 0

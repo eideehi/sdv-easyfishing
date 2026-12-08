@@ -141,6 +141,18 @@ namespace EideeEasyFishing.SmokeTest
         }
 
         /// <summary>
+        /// Keeps automatic recasting off in the recast scenarios of this launch, a negative
+        /// control: the checks that wait for an automatic cast after the first catch must then fail
+        /// while the cast driver still passes.
+        /// </summary>
+        public static IEnumerable<object> AutoRecastOffControl(CheckContext context)
+        {
+            context.Facts.AutoRecastForcedOff = true;
+            context.Pass("automatic recasting stays off in this launch's recast scenarios; the checks that wait for an automatic cast after the first catch are expected to FAIL");
+            yield break;
+        }
+
+        /// <summary>
         /// Positive control for the simulated manual cast: at the Beach spot, with the window
         /// minimized, a cast held to a partial target power releases at that power and lands on
         /// fishable water, and the driver leaves no simulated input behind.

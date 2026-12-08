@@ -49,6 +49,12 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>Why the mod under test could not be reached, or null.</summary>
         public string ModError { get; set; }
 
+        /// <summary>
+        /// Whether the recast scenarios of this launch keep automatic recasting off, as a
+        /// negative control for the checks that wait for an automatic cast.
+        /// </summary>
+        public bool AutoRecastForcedOff { get; set; }
+
         /// <summary>The fishing scenarios of this launch by name.</summary>
         public Dictionary<string, RecastScenario> Scenarios { get; } = new();
 
