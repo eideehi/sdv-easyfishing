@@ -42,6 +42,13 @@ namespace EideeEasyFishing.SmokeTest
         private const int LastStopTime = 2550;
         private const int MaxCatchAttempts = 6;
 
+        // From the Beach pier spot facing up, a cast at the minimum distance lands on the pier's
+        // planks (83,38). A cast released at this power, or a little above it, flies that minimum
+        // distance at any fishing level.
+        private const float OffWaterCastPower = 0.2f;
+        private const int MinimumCastDistancePx = 128;
+        private const int ObserveOffWaterMs = 10000;
+
         private const string AutoRecastRodField = "_autoRecastRod";
         private const string KeysField = "_keys";
         private const string ToggleKeyProperty = "ToggleMod";
@@ -233,6 +240,77 @@ namespace EideeEasyFishing.SmokeTest
             if (!wait.Met) problems.Add($"pressing {move} after the landing did not cancel the loop");
             if (!Hud.Has(notice)) problems.Add($"the manual-stop notice \"{notice}\" is not shown");
             Report(context, problems, $"key={move} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
+        }
+
+        /// <summary>
+        /// With automatic recasting on, a first manual cast from the Beach pier spot facing up lands
+        /// on the pier, not in water. The loop must not stop silently: within the observation
+        /// window it either shows one of its stop notices or stays armed and attempts a cast.
+        /// </summary>
+        public static IEnumerable<object> FirstCastOffWaterDoesNotStopSilently(CheckContext context)
+        {
+            if (!TryRequireLoop(context, out ModAccess mod)) yield break;
+            if (!Prepare(context, mod, new (string, object)[] { ("AutoRecast", true), ("BiteFaster", false), ("HitAutomatically", false) })) yield break;
+            HoldBiteOff(context.Cleanup);
+            string[] notices = new[] { StaminaNoticeKey, TimeNoticeKey, NoWaterNoticeKey, ManualNoticeKey }.Select(key => Notice(mod, key)).ToArray();
+            foreach (string notice in notices) Hud.Remove(notice);
+
+            var spot = new StepResult();
+            foreach (object step in RecastChecks.GoToBeach(spot)) yield return step;
+            if (!spot.Ok)
+            {
+                context.Fail($"the Beach spot is not ready: {spot.Describe()}");
+                yield break;
+            }
+            Game1.player.faceDirection(Spots.FacingUp);
+            Game1.player.Halt();
+
+            // The cast flies the minimum distance, two tiles; in flight the game may shift it one
+            // tile sideways onto water. None of those tiles may be fishable.
+            Microsoft.Xna.Framework.Point standing = Game1.player.StandingPixel;
+            int landX = standing.X / 64, landY = (standing.Y - MinimumCastDistancePx) / 64;
+            List<string> wet = Enumerable.Range(landX - 1, 3).Where(x => Game1.currentLocation.isTileFishable(x, landY)).Select(x => $"({x},{landY})").ToList();
+            if (wet.Count > 0)
+            {
+                context.Fail($"the spot does not face dry tiles: {string.Join(", ", wet)} fishable");
+                yield break;
+            }
+
+            HashSet<HUDMessage> before = Hud.Snapshot();
+            int first = CastMonitor.All.Count;
+            bool armedInCast = false;
+            var cast = new CastObservation();
+            foreach (object step in ManualCasting.Cast(context.Helper, context.Input, CastRoute.GameInput, OffWaterCastPower, cast))
+            {
+                armedInCast |= LoopArmed(mod);
+                yield return step;
+            }
+            armedInCast |= LoopArmed(mod);
+            CastRecord manual = CastMonitor.All.Skip(first).FirstOrDefault(record => record.Manual);
+            if (manual == null || !armedInCast)
+            {
+                context.Fail($"positive control failed: {(manual == null ? "no manual cast was recorded" : "the manual cast did not arm the loop")} ({cast.Describe()})");
+                yield break;
+            }
+            if (cast.Landed && cast.BobberTileFishable)
+            {
+                context.Fail($"the manual cast landed on fishable water ({cast.BobberTile.X},{cast.BobberTile.Y}): {cast.Describe()}");
+                yield break;
+            }
+
+            List<HUDMessage> ModNotices() => Game1.hudMessages.Where(message => !before.Contains(message) && notices.Contains(message.message)).ToList();
+            List<CastRecord> Automatic() => CastMonitor.After(manual).Where(record => !record.Manual).ToList();
+            var wait = new WaitResult();
+            foreach (object step in Wait.Until(() => ModNotices().Count > 0 || Automatic().Count > 0, ObserveOffWaterMs, wait)) yield return step;
+
+            List<HUDMessage> shown = ModNotices();
+            List<CastRecord> automatic = Automatic();
+            bool armed = LoopArmed(mod);
+            string outcome = shown.Count > 0 ? "the mod showed a notice" : automatic.Count > 0 ? "the loop stayed armed and made an automatic cast" : armed ? "the loop stayed armed but made no cast" : "the loop was disarmed without any notice";
+            string state = $"outcome: {outcome} | armedDuringCast={armedInCast} armedNow={armed} notices={Hud.Describe(shown)} automatic=[{string.Join("; ", automatic.Select(record => record.Describe()))}] | " +
+                $"manual: {manual.Describe()} bobberTile=({cast.BobberTile.X},{cast.BobberTile.Y}) castOutcome={cast.Outcome} | observed {wait.ElapsedMs}ms | new hud={Hud.Describe(Game1.hudMessages.Where(message => !before.Contains(message)))}";
+            if (wait.Met) context.Pass(state);
+            else context.Fail(Text.Join($"within {ObserveOffWaterMs}ms after the off-water first cast {outcome}", state));
         }
 
         /// <summary>

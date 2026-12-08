@@ -13,6 +13,8 @@ namespace EideeEasyFishing.SmokeTest
     /// <summary>HUD message helpers: the mod's stop notices are error messages.</summary>
     internal static class Hud
     {
+        public static HashSet<HUDMessage> Snapshot() => new(Game1.hudMessages);
+
         /// <summary>
         /// Removes messages with this text. An identical error message is merged into the one on
         /// screen instead of being added, so a check clears it before the event it waits for.
@@ -86,6 +88,8 @@ namespace EideeEasyFishing.SmokeTest
     /// <summary>Player state the gameplay checks prepare and read: stamina, inventory, menus and the rod.</summary>
     internal static class Spots
     {
+        public const int FacingUp = 0;
+
         /// <summary>Fills the player's stamina for this check and registers putting the previous value back.</summary>
         public static void FillStamina(CleanupList cleanup)
         {

@@ -37,6 +37,7 @@ namespace EideeEasyFishing.SmokeTest
         public const string LandedMovementCancelsLoopId = "landed_movement_cancels_loop";
         public const string TreasureAutoCollectedId = "treasure_auto_collected";
         public const string ToggleHotkeyDisablesModId = "toggle_hotkey_disables_mod";
+        public const string FirstCastOffWaterDoesNotStopSilentlyId = "first_cast_off_water_does_not_stop_silently";
         public const string FairFirstCastAndCatchId = "fair_first_cast_and_catch";
         public const string FairContestSceneCapturedId = "fair_contest_scene_captured";
         public const string IceFirstCastAndCatchId = "ice_first_cast_and_catch";
@@ -64,6 +65,7 @@ namespace EideeEasyFishing.SmokeTest
             new SmokeCheck(LandedMovementCancelsLoopId, new[] { GameplayGroup, CancelGroup }, false, 60000, NoScenario, GameplayChecks.LandedMovementCancelsLoop),
             new SmokeCheck(TreasureAutoCollectedId, new[] { GameplayGroup, RegressionGroup }, false, 120000, NoScenario, GameplayChecks.TreasureAutoCollected),
             new SmokeCheck(ToggleHotkeyDisablesModId, new[] { GameplayGroup, RegressionGroup }, false, 90000, NoScenario, GameplayChecks.ToggleHotkeyDisablesMod),
+            new SmokeCheck(FirstCastOffWaterDoesNotStopSilentlyId, new[] { GameplayGroup, StopGroup }, false, 60000, NoScenario, GameplayChecks.FirstCastOffWaterDoesNotStopSilently),
             new SmokeCheck(FairFirstCastAndCatchId, new[] { FairGroup }, false, 120000, RecastChecks.FairScenario, RecastChecks.FairFirstCastAndCatch),
             new SmokeCheck(FairContestSceneCapturedId, new[] { FairGroup }, false, 30000, RecastChecks.FairScenario, RecastChecks.FairSceneCaptured),
             new SmokeCheck(IceFirstCastAndCatchId, new[] { IceGroup }, false, 150000, RecastChecks.IceScenario, RecastChecks.IceFirstCastAndCatch),
