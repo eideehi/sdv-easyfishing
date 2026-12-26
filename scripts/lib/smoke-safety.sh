@@ -33,7 +33,7 @@ sms_game_key() {
 # Runs a PowerShell command with UTF-8 output and prints its last output line.
 sms_powershell() {
     local out
-    out="$(powershell.exe -NoProfile -NonInteractive -Command \
+    out="$(timeout -k 2s 15s powershell.exe -NoProfile -NonInteractive -Command \
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $1" 9>&- </dev/null 2>/dev/null | tr -d '\r')" || return 1
     [[ -n "$out" ]] || return 1
     tail -n 1 <<<"$out"
@@ -47,7 +47,8 @@ sms_powershell() {
 # rows (the system's own processes), so one without any is a failed call.
 sms_tasklist_rows() {
     local rows
-    rows="$(tasklist.exe /FO CSV /NH 2>/dev/null | tr -d '\r')" || return 1
+    rows="$(timeout -k 2s 5s tasklist.exe /FO CSV /NH 2>/dev/null)" || return 1
+    rows="${rows//$'\r'/}"
     LC_ALL=C grep -aq '^"[^"]*","[0-9][0-9]*"' <<<"$rows" || return 1
     printf '%s\n' "$rows"
 }
@@ -134,7 +135,7 @@ sms_other_game_processes() {
 # process is gone (or the PID now belongs to another process), 1 when it may
 # still run (kill failed, unknown answer, or still listed after the wait).
 sms_kill_owned() {
-    local pid="$1" ctime="$2" waited=0 answer state
+    local pid="$1" ctime="$2" started answer state
     [[ "$pid" =~ ^[0-9]+$ ]] || return 0
     [[ "$ctime" =~ ^[0-9]+$ ]] || return 1
     answer="$(sms_powershell "\$p = Get-Process -Id $pid -ErrorAction SilentlyContinue; if (-not \$p) { 'GONE' } else { try { \$null = \$p.Handle; if (\$p.StartTime.ToFileTimeUtc() -ne [long]$ctime) { 'MISMATCH' } else { \$p.Kill(); 'KILLED' } } catch { 'KILLFAILED' } }")" || answer=""
@@ -146,12 +147,12 @@ sms_kill_owned() {
             return 1
             ;;
     esac
+    started=$SECONDS
     while true; do
         state="$(sms_owned_state "$pid" "$ctime")"
         [[ "$state" == "absent" ]] && return 0
-        (( waited >= SMS_KILL_WAIT_SEC )) && return 1
+        (( SECONDS - started >= SMS_KILL_WAIT_SEC )) && return 1
         sleep 1
-        waited=$((waited + 1))
     done
 }
 
@@ -446,8 +447,11 @@ sms_collect_out() {
     local src="$game_dir/Mods-smoke/EideeEasyFishing.SmokeTest/out/$run_id"
     [[ -d "$src" ]] || return 0
     dest="$(sms_free_name "$run_dir" out)"
-    mkdir -p -- "$run_dir/$dest" || return 1
-    cp -r -- "$src/." "$run_dir/$dest/"
+    # Publish a summary only after the whole run (including screenshots) was copied.
+    local staging
+    staging="$(mktemp -d -- "$run_dir/out.partial.XXXXXX")" || return 1
+    cp -r -- "$src/." "$staging/" || return 1
+    mv -T -- "$staging" "$run_dir/$dest"
 }
 
 # Picks a free destination name in <dir> for <name>.
@@ -507,7 +511,11 @@ sms_restore_user_files() {
                 mv -- "$logs/$name" "$run_dir/errorlogs/$dest" || failed=1
             elif ! cmp -s -- "$backup_dir/errorlogs/$name" "$logs/$name"; then
                 dest="$(sms_free_name "$run_dir/errorlogs" "$name")"
-                cp --preserve=timestamps -- "$logs/$name" "$run_dir/errorlogs/$dest" || failed=1
+                if ! cp --preserve=timestamps -- "$logs/$name" "$run_dir/errorlogs/$dest"; then
+                    # Keep the current log for a retry if its archive couldn't be written.
+                    failed=1
+                    continue
+                fi
                 cp --preserve=timestamps -- "$backup_dir/errorlogs/$name" "$logs/$name" || failed=1
             fi
         done < <(sms_list_files "$logs")
@@ -627,7 +635,7 @@ sms_compare_session() {
 #   11 the owned process state cannot be read (nothing done, journal kept)
 #   12 another game process is running or the process list is unreadable:
 #      restore skipped, journal kept with state=restore-skipped, backups kept
-#   13 the restore failed (journal kept)
+#   13 the restore, output collection or journal removal failed (journal kept)
 sms_finish_from_journal() {
     local journal="$1"
     local run_id run_dir backup_dir data_dir game_dir mods_baseline pid ctime state others attempt
@@ -648,8 +656,11 @@ sms_finish_from_journal() {
         [[ "$state" == "unknown" ]] && return 11
     fi
 
-    sms_collect_out "$game_dir" "$run_id" "$run_dir" ||
-        echo "warning: could not copy the smoke output of run $run_id" >&2
+    local collected=yes
+    if ! sms_collect_out "$game_dir" "$run_id" "$run_dir"; then
+        echo "error: could not copy the smoke output of run $run_id" >&2
+        collected=no
+    fi
 
     # A failed listing is retried a few times before the restore is skipped.
     for attempt in 1 2 3; do
@@ -672,7 +683,8 @@ sms_finish_from_journal() {
         return 13
     fi
     sms_compare_session "$data_dir" "$game_dir" "$run_dir" "$mods_baseline" "$pid" "$ctime" || return 1
-    rm -f -- "$journal"
+    [[ "$collected" == yes ]] || return 13
+    rm -f -- "$journal" || return 13
     return 0
 }
 
@@ -704,7 +716,11 @@ sms_recovery_check() {
         rc=1
     fi
     if (( rc == 0 )); then
-        rm -f -- "$journal"
+        # A failed collection must be retried before the next install clears Mods-smoke.
+        if [[ ! -d "$run_dir/out" ]]; then
+            sms_collect_out "$game_dir" "$(sms_journal_get "$journal" run_id)" "$run_dir" || return 1
+        fi
+        rm -f -- "$journal" || return 1
     fi
     return "$rc"
 }
@@ -815,11 +831,11 @@ sms_read_catalog() {
     (( count > 0 ))
 }
 
-# Prints the check ids a comma-separated token list selects, in the same way
-# as the smoke mod (CheckCatalog.Select), from sms_read_catalog output in
-# <catalog_file>: the always-run check, each token that is a check id, and the
-# checks of each group tag that do not require explicit selection. Tokens that
-# are neither go to stdout as "refused <token>".
+# Prints the selected ids in catalog order, matching CheckCatalog.Select.
+# Reads sms_read_catalog output from <catalog_file>. Selects the always-run
+# check, explicit ids and checks without an explicit-only flag in each group.
+# Unknown tokens go to stdout as "refused <token>". Returns 1 if split-screen
+# and single-player checks were selected together.
 sms_expected_checks() {
     local catalog_file="$1" tokens="$2" token kind a b c found
     local -A selected=()
@@ -856,7 +872,22 @@ sms_expected_checks() {
             refused+=("$token")
         fi
     done
-    for a in "${!selected[@]}"; do printf 'check %s\n' "$a"; done
+    # Joining a second screen changes the world for the rest of the launch.
+    # Check the resolved ids so selecting a group and naming a check agree.
+    if [[ -n "${selected[split_screen_join]:-}" || -n "${selected[split_screen_fishing]:-}" ]]; then
+        for a in "${!selected[@]}"; do
+            case "$a" in
+                harness_guards_active | harness_language_applied | split_screen_join | split_screen_fishing) ;;
+                *)
+                    echo "run $a in a separate --session from the split-screen checks" >&2
+                    return 1
+                    ;;
+            esac
+        done
+    fi
+    for a in "${ids[@]}"; do
+        [[ -n "${selected[$a]:-}" ]] && printf 'check %s\n' "$a"
+    done
     for a in "${refused[@]}"; do printf 'refused %s\n' "$a"; done
 }
 
@@ -888,7 +919,7 @@ sms_evaluate_summary() {
     reason="$(jq -r '.reason // "" | tostring' "$summary")"
     if ! jq -e '.complete == true' "$summary" >/dev/null; then
         if [[ "$reason" == harness_guards:* ]]; then
-            echo "the smoke's guard verification failed; it quit from the title screen without creating a world"
+            echo "the smoke's guard verification failed; the run was aborted"
             return 1
         fi
         echo "summary.json is incomplete: ${reason:-complete is not true}"
@@ -935,16 +966,32 @@ sms_validate_profile() {
 # Returns 0 when every check matches the profile, 1 otherwise.
 sms_compare_profile() {
     local summary="$1" profile="$2" expected_file="$3" launcher_checks="${4:-}" id got want mismatches=0 matched=0 expected_fails=0
-    local -A seen=()
+    local lang="${5:-}" entries kind
+    local -A seen=() actual=() expected=()
     local -a ids=()
-    while IFS= read -r id; do
+    # Read each JSON file once, even for sessions with many checks.
+    entries="$(jq -r '(.checks // [])[] | [.id, .status] | @tsv' "$summary")" || return 1
+    while IFS=$'\t' read -r id got; do
         [[ -n "$id" && -z "${seen[$id]:-}" ]] || continue
         seen[$id]=1
+        actual[$id]="$got"
         ids+=("$id")
-    done < <(jq -r '(.checks // [])[] | .id' "$summary" 2>/dev/null; awk '$1 == "check" { print $2 }' "$expected_file")
+    done <<<"$entries"
+    while read -r kind id; do
+        [[ "$kind" == check && -n "$id" && -z "${seen[$id]:-}" ]] || continue
+        seen[$id]=1
+        ids+=("$id")
+    done <"$expected_file"
+    entries="$(jq -r '.expected | to_entries[] | [.key, .value] | @tsv' "$profile")" || return 1
+    while IFS=$'\t' read -r id want; do
+        [[ -n "$id" ]] && expected[$id]="$want"
+    done <<<"$entries"
+    if [[ -n "$lang" && "${expected[harness_language_applied]:-}" == SKIP ]]; then
+        expected[harness_language_applied]=PASS
+    fi
     for id in "${ids[@]}"; do
-        got="$(jq -r --arg id "$id" '[(.checks // [])[] | select(.id == $id) | .status][0] // "missing"' "$summary" 2>/dev/null)"
-        want="$(jq -r --arg id "$id" '.expected[$id] // "unlisted"' "$profile")"
+        got="${actual[$id]:-missing}"
+        want="${expected[$id]:-unlisted}"
         if [[ "$want" == "unlisted" ]]; then
             echo "MISMATCH $id: not in the profile (got $got)"
             mismatches=$((mismatches + 1))
@@ -960,7 +1007,7 @@ sms_compare_profile() {
     if [[ -n "$launcher_checks" && -f "$launcher_checks" ]]; then
         while read -r id got; do
             [[ -n "$id" ]] || continue
-            want="$(jq -r --arg id "$id" '.expected[$id] // "unlisted"' "$profile")"
+            want="${expected[$id]:-unlisted}"
             [[ "$want" == "unlisted" ]] && continue
             if [[ "$got" == "$want" ]]; then
                 echo "as expected $id: $got"

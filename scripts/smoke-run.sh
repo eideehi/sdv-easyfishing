@@ -13,7 +13,8 @@
 #                         smoke check ids or group tags, each starting with a
 #                         letter or digit; CONFIG (optional) is a config.json
 #                         for the mod under test in that launch. Sessions run
-#                         one after another, each with its own run id.
+#                         one after another, each with its own run id. Use a
+#                         separate --session multiplayer for split-screen checks.
 #   --mod-checkout DIR    Git checkout of Eidee Easy Fishing to build and test
 #                         (default: this repository).
 #   --accept-build-changes
@@ -211,7 +212,7 @@ elif (( ${#session_checks[@]} == 0 )); then
 fi
 
 missing_tools=()
-for tool in flock jq sha256sum git realpath stat tasklist.exe powershell.exe wslpath dotnet; do
+for tool in timeout flock jq sha256sum git realpath stat tasklist.exe powershell.exe wslpath dotnet; do
     command -v "$tool" &>/dev/null || missing_tools+=("$tool")
 done
 (( ${#missing_tools[@]} == 0 )) || refuse "missing tools (this script runs under WSL): ${missing_tools[*]}"
@@ -355,6 +356,15 @@ if ! problem="$(sms_validate_mods_smoke "$game_dir")"; then
     refuse "Mods-smoke: $problem"
 fi
 
+# Check all sessions before the first install, which replaces the previous smoke mods.
+for config in "${session_configs[@]}" "$profile"; do
+    [[ -n "$config" ]] || continue
+    input="$(realpath -e -- "$config")" || refuse "cannot resolve $config"
+    if [[ "${input,,}" == "${game_dir,,}/mods-smoke/"* ]]; then
+        refuse "copy the session config or profile outside Mods-smoke before running: $config"
+    fi
+done
+
 [[ -d "$mod_checkout" ]] || refuse "mod checkout not found: $mod_checkout"
 mod_checkout="$(realpath -e -- "$mod_checkout")"
 mod_project_dir="$mod_checkout/EideeEasyFishing"
@@ -398,6 +408,15 @@ echo "Runs: ${run_ids[*]} (results in $runs_dir)"
 catalog_file="$first_run_dir/check-catalog.txt"
 sms_read_catalog "$smoke_project_dir/CheckCatalog.cs" >"$catalog_file" ||
     refuse "could not read the smoke check catalog from $smoke_project_dir/CheckCatalog.cs"
+
+# Validate every session before building or launching the first one.
+session_expected=()
+if [[ "$selftest_inactive" != "yes" ]]; then
+    for checks in "${session_checks[@]}"; do
+        expected="$(sms_expected_checks "$catalog_file" "$checks")" || refuse "invalid session: $checks"
+        session_expected+=("$expected")
+    done
+fi
 
 # Translation-key completeness of the mod under test, once per invocation. It is
 # reported as the check i18n_keys_complete in every session; a FAIL never stops
@@ -635,7 +654,7 @@ run_session() {
         echo "profile=${profile:-none}"
     } >"$run_dir/session.txt"
     if [[ "$selftest_inactive" != "yes" ]]; then
-        sms_expected_checks "$catalog_file" "$checks" >"$run_dir/expected-checks.txt"
+        printf '%s\n' "${session_expected[$idx]}" >"$run_dir/expected-checks.txt"
     fi
     echo
     echo "== Session $((idx + 1))/${#run_ids[@]}: run $run_id, checks $checks${config:+, config $config}"
@@ -766,7 +785,7 @@ run_session() {
     local profile_note=""
     if [[ -n "$profile" ]]; then
         if [[ -f "$run_dir/out/summary.json" ]] && jq -e 'type == "object"' "$run_dir/out/summary.json" >/dev/null 2>&1; then
-            if sms_compare_profile "$run_dir/out/summary.json" "$profile" "$run_dir/expected-checks.txt" "$run_dir/launcher-checks.txt" >"$run_dir/profile-comparison.txt"; then
+            if sms_compare_profile "$run_dir/out/summary.json" "$profile" "$run_dir/expected-checks.txt" "$run_dir/launcher-checks.txt" "$lang" >"$run_dir/profile-comparison.txt"; then
                 :
             else
                 (( code < 1 )) && code=1

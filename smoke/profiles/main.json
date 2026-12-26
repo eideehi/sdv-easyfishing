@@ -1,5 +1,5 @@
 {
-  "description": "main at v1.4.0: every listed check passes (cast driver, first manual cast and catch in the world and each festival, contest screenshots, translation keys, automatic recasting, the stop conditions, the cancel after landing, treasure auto-collect and the toggle key), with these exceptions by design: harness_language_applied is SKIP unless the session passes --lang (then PASS); selftest_timeout always FAILs with a timeout; control_auto_recast_off is a negative control judged by hand. selftest_hang never completes and is not listed. Moving east along the pier stops the loop with the mod's no-water notice because a full-power cast from there lands on the pier, not in water. After a first cast that lands off water, main keeps the loop armed and either recasts at full power or shows its no-water notice.",
+  "description": "main after the v1.4.0 fixes for charging, catch counts and in-flight cancellation: every listed check passes (cast driver, first manual cast and catch in the world and each festival, contest screenshots, translation keys, automatic recasting, the stop conditions, the cancel after landing, treasure auto-collect and the toggle key, mid-charge disable, played catch counts, in-flight cancellation and local split-screen play), with these exceptions by design: harness_language_applied is SKIP unless the session passes --lang (then PASS); selftest_timeout always FAILs with a timeout; control_auto_recast_off is a negative control judged by hand. selftest_hang never completes and is not listed. Moving east along the pier stops the loop with the mod's no-water notice because a full-power cast from there lands on the pier, not in water. After a first cast that lands off water, main keeps the loop armed and either recasts at full power or shows its no-water notice.",
   "expected": {
     "i18n_keys_complete": "PASS",
     "harness_guards_active": "PASS",
@@ -12,6 +12,9 @@
     "stamina_stop_opens_game_menu": "PASS",
     "stop_time_stops_recast": "PASS",
     "movement_stops_recast": "PASS",
+    "toggle_during_charge": "PASS",
+    "played_catch_counts": "PASS",
+    "first_flight_movement_cancels_loop": "PASS",
     "landed_movement_cancels_loop": "PASS",
     "treasure_auto_collected": "PASS",
     "toggle_hotkey_disables_mod": "PASS",
@@ -19,6 +22,8 @@
     "fair_first_cast_and_catch": "PASS",
     "fair_contest_scene_captured": "PASS",
     "ice_first_cast_and_catch": "PASS",
-    "ice_contest_scene_captured": "PASS"
+    "ice_contest_scene_captured": "PASS",
+    "split_screen_join": "PASS",
+    "split_screen_fishing": "PASS"
   }
 }

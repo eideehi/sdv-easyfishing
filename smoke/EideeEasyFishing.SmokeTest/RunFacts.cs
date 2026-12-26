@@ -55,6 +55,9 @@ namespace EideeEasyFishing.SmokeTest
         /// </summary>
         public bool AutoRecastForcedOff { get; set; }
 
+        /// <summary>Only created for a dedicated two-player launch.</summary>
+        public SplitScreenScenario SplitScreen { get; set; }
+
         /// <summary>The fishing scenarios of this launch by name.</summary>
         public Dictionary<string, RecastScenario> Scenarios { get; } = new();
 

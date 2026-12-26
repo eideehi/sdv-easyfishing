@@ -229,7 +229,7 @@ namespace EideeEasyFishing.SmokeTest
             result.Ok = wait.Met;
         }
 
-        private static string DescribeFishingState()
+        internal static string DescribeFishingState()
         {
             return Game1.player?.CurrentTool is FishingRod rod
                 ? $"usingTool={Game1.player.UsingTool} timingCast={rod.isTimingCast} inAir={rod.castedButBobberStillInAir} fishing={rod.isFishing} fishCaught={rod.fishCaught} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"}"

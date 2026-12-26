@@ -89,6 +89,7 @@ namespace EideeEasyFishing.SmokeTest
     internal static class Spots
     {
         public const int FacingUp = 0;
+        public const int FacingDown = 2;
 
         /// <summary>Fills the player's stamina for this check and registers putting the previous value back.</summary>
         public static void FillStamina(CleanupList cleanup)

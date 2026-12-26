@@ -33,6 +33,7 @@ namespace EideeEasyFishing.SmokeTest
         private static CaptureOutcome _pendingOutcome;
         private static Func<bool> _pendingFrameCondition;
         private static int _rejectedFrames;
+        private static bool _splitFrameReady;
         private static RenderTarget2D _target;
 
         public static string InstallError { get; private set; } = "not installed";
@@ -109,9 +110,21 @@ namespace EideeEasyFishing.SmokeTest
             string path = _pendingPath;
             CaptureOutcome outcome = _pendingOutcome;
             if (path == null || outcome == null) return;
+            bool split = LocalMultiplayer.IsLocalMultiplayer();
             try
             {
-                if (IsFading() || (_pendingFrameCondition != null && !_pendingFrameCondition()))
+                bool ready = !IsFading() && (_pendingFrameCondition == null || _pendingFrameCondition());
+                if (split)
+                {
+                    // Each view must qualify on this frame. Only the last one can read both.
+                    var instances = GameRunner.instance.gameInstances;
+                    if (Game1.game1 == instances[0]) _splitFrameReady = true;
+                    _splitFrameReady &= ready && Game1.game1.screen != null && Game1.game1.uiScreen != null;
+                    if (Game1.game1 != instances[^1]) return;
+                    ready = _splitFrameReady;
+                    _splitFrameReady = false;
+                }
+                if (!ready)
                 {
                     _rejectedFrames++;
                     return;
@@ -119,6 +132,7 @@ namespace EideeEasyFishing.SmokeTest
             }
             catch
             {
+                _splitFrameReady = false;
                 _rejectedFrames++;
                 return;
             }
@@ -145,27 +159,51 @@ namespace EideeEasyFishing.SmokeTest
                     _target?.Dispose();
                     _target = new RenderTarget2D(device, width, height, false, SurfaceFormat.Color, DepthFormat.None);
                 }
-                SpriteBatch batch = Game1.spriteBatch;
+                // Keep a failed capture from leaving the game's sprite batch open.
+                using var batch = new SpriteBatch(device);
                 device.SetRenderTarget(_target);
-                device.Clear(Game1.bgColor);
-                if (target_screen != null)
+                try
                 {
-                    batch.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.LinearClamp, DepthStencilState.Default, RasterizerState.CullNone);
-                    batch.Draw(target_screen, Vector2.Zero, target_screen.Bounds, Color.White, 0f, Vector2.Zero, Game1.options.zoomLevel, SpriteEffects.None, 1f);
+                    device.Clear(Game1.bgColor);
+                    if (split)
+                    {
+                        // Mirror Game1.DrawSplitScreenWindow into our readable target.
+                        foreach (Game1 instance in GameRunner.instance.gameInstances)
+                        {
+                            var origin = new Vector2(instance.localMultiplayerWindow.X, instance.localMultiplayerWindow.Y);
+                            DrawLayer(instance.screen, origin, instance.instanceOptions.zoomLevel, BlendState.AlphaBlend);
+                            DrawLayer(instance.uiScreen, origin, instance.instanceOptions.uiScale, BlendState.AlphaBlend);
+                        }
+                    }
+                    else
+                    {
+                        DrawLayer(target_screen, Vector2.Zero, Game1.options.zoomLevel, BlendState.Opaque);
+                        DrawLayer(Game1.game1.uiScreen, Vector2.Zero, Game1.options.uiScale, BlendState.AlphaBlend);
+                    }
+                }
+                finally
+                {
+                    device.SetRenderTarget(null);
+                }
+
+                void DrawLayer(RenderTarget2D layer, Vector2 origin, float scale, BlendState blend)
+                {
+                    if (layer == null) return;
+                    batch.Begin(SpriteSortMode.Deferred, blend, SamplerState.LinearClamp, DepthStencilState.Default, RasterizerState.CullNone);
+                    batch.Draw(layer, origin, layer.Bounds, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 1f);
                     batch.End();
                 }
-                RenderTarget2D ui = Game1.game1.uiScreen;
-                if (ui != null)
-                {
-                    batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.Default, RasterizerState.CullNone);
-                    batch.Draw(ui, Vector2.Zero, ui.Bounds, Color.White, 0f, Vector2.Zero, Game1.options.uiScale, SpriteEffects.None, 1f);
-                    batch.End();
-                }
-                device.SetRenderTarget(null);
 
                 var pixels = new Color[width * height];
                 _target.GetData(pixels);
-                bool nonBlank = IsNonBlank(pixels, out string stats);
+                bool nonBlank = true;
+                string stats = "";
+                foreach (Game1 instance in GameRunner.instance.gameInstances)
+                {
+                    Rectangle area = split ? instance.localMultiplayerWindow : _target.Bounds;
+                    nonBlank &= IsNonBlank(pixels, width, area, out string viewStats);
+                    stats = Text.Join(stats, $"screen {instance.instanceIndex}: {viewStats}");
+                }
                 PngWriter.Write(path, pixels, width, height);
 
                 outcome.Captured = nonBlank;
@@ -178,15 +216,22 @@ namespace EideeEasyFishing.SmokeTest
         }
 
         /// <summary>A frame counts as non-blank when its luminance varies and it holds more than a few colors.</summary>
-        private static bool IsNonBlank(Color[] pixels, out string stats)
+        private static bool IsNonBlank(Color[] pixels, int width, Rectangle area, out string stats)
         {
+            if (area.Width <= 0 || area.Height <= 0 || area.Left < 0 || area.Right > width ||
+                area.Top < 0 || area.Bottom > pixels.Length / width)
+            {
+                stats = $"invalid view bounds {area}";
+                return false;
+            }
             double sum = 0, sumSquares = 0;
             int count = 0;
             var colors = new HashSet<int>();
-            int step = Math.Max(1, pixels.Length / 40000);
-            for (int i = 0; i < pixels.Length; i += step)
+            int size = area.Width * area.Height;
+            int step = Math.Max(1, size / 40000);
+            for (int i = 0; i < size; i += step)
             {
-                Color color = pixels[i];
+                Color color = pixels[(area.Y + i / area.Width) * width + area.X + i % area.Width];
                 double luminance = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
                 sum += luminance;
                 sumSquares += luminance * luminance;

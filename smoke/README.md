@@ -7,7 +7,7 @@ The smoke mod has no compile-time reference to Eidee Easy Fishing. It finds the 
 ## Requirements
 
 - WSL with Windows interop. The launcher uses `powershell.exe` and `tasklist.exe`.
-- `bash`, `flock`, `jq`, `sha256sum` and the .NET SDK (`dotnet`).
+- `bash`, `flock`, `jq`, `sha256sum`, `timeout` and the .NET SDK (`dotnet`).
 - Stardew Valley with SMAPI. Set `SDV_GAME_DIR` to the game folder, the same variable the mod's build uses.
 - Steam (or GOG Galaxy) running as usual. A run shows as "playing" in Steam, but it cannot unlock achievements (see the safety model).
 
@@ -19,13 +19,19 @@ scripts/smoke-run.sh --session harness,world-recast,gameplay,fair,ice --profile 
 
 # A build from another checkout. Read "Contributor code" under the safety model first.
 scripts/smoke-run.sh --mod-checkout /path/to/checkout --session harness,world-recast,fair,ice
+
+# Regression checks for the main branch, including mid-charge disable and in-flight cancellation.
+scripts/smoke-run.sh --session harness,regression,stop,played_catch_counts,toggle_during_charge,first_flight_movement_cancels_loop,landed_movement_cancels_loop --lang ja --profile main
+
+# Two local players in the same game. No controller or second game installation needed.
+scripts/smoke-run.sh --session multiplayer --lang ja --profile main
 ```
 
 - Each `--session` is one game launch. List check ids or group tags, separated by commas. The guard check `harness_guards_active` always runs first. Several sessions in one invocation run one after another (for controls, or to split a run).
 - `gameplay` selects every normal-fishing check (finer tags: `stop`, `cancel`, `regression`). Use a finer tag or a check id to re-run only what a fix touched.
 - `--profile NAME` compares each check with `smoke/profiles/NAME.json` and reports "as expected" or "MISMATCH". A mismatch gives exit 1, and so does any FAIL, even an expected one.
 - Both festivals run in one launch. The Fair runs first. Before the ice contest, the smoke hands over from the Fair (see "Festival hand-over" below). A session with only `ice` enters the ice contest directly.
-- `--session CHECKS@config.json` runs that launch with the given `config.json` for the mod under test. Without one, the mod starts with a fresh default config. The recast checks set the options they need in memory and restore them afterwards. They never write the config file.
+- `--session CHECKS@config.json` runs that launch with the given `config.json` for the mod under test. Keep session configs and profiles outside `Mods-smoke`, which the launcher replaces before every session. Without a session config, the mod starts with a fresh default config. The recast checks set the options they need in memory and restore them afterwards. They never write the config file.
 - `--lang en|ja|zh` sets the game language at the title screen for every launch. `harness_language_applied` checks it.
 - `--deadline-sec N` (default 600) bounds a launch after the world is ready. `--startup-sec N` (default 180) bounds the wait for the world.
 - `--accept-build-changes` lets a checkout build even when its build files differ from `main` (see the safety model).
@@ -34,9 +40,19 @@ Results go to `smoke/runs/<run-id>/`, which is git-ignored. The runs of the five
 
 Exit status (the highest of all sessions): `0` every check passed or was skipped and nothing differed, `1` a check failed, an id was refused, the guards failed, or the safety comparison found a difference, `2` refused before launch, `3` deadline, crash, or a missing or incomplete summary.
 
+### Local multiplayer
+
+Run `--session multiplayer` in its own launch. To exercise both modes, pass `--session harness --session multiplayer`. The launcher rejects combinations like `--session harness,multiplayer` because joining a second player changes the world for the rest of the process. To isolate a failure, use `--session split_screen_join` to check the connection alone or `--session split_screen_fishing` to include setup and run the fishing test directly.
+
+The smoke creates one cabin on a temporary farm. The game starts its own second screen and that screen selects the cabin's farmhand through the join menu. The host drives the test and its timeout. The farmhand acts in its own SMAPI update so each player sees their own inventory, rod, UI and mod state. The test starts one cast per player through `Farmer.BeginUsingTool`. It counts landings from each farmer's `TimesFished` and observes the mod's auto-recast rod on each screen.
+
+On both the first cast and the automatic recast, the test holds off the bite until each screen sees the other player fishing with the correct bait, tackle and bobber tile. The peer must also have `isFishing` set. A bobber position alone can arrive even when the remote rod has stopped animating. After both views agree, the test captures the two screens and checks each view for a blank image. The guest's stop command goes through SMAPI's `ButtonPressed` event without sending input to Windows.
+
+Inspect `out/summary.json` for the per-player results, `out/split_screen_fishing.png` for both views of the pier and `comparison.txt` for the file and process checks. The screenshot records the first automatic recast, before stopping the guest. A failed join reports the last connection stage. A timeout during fishing reports each player's last state. On a build with a shared auto-recast rod, a player can lose their loop when the other player's screen updates. The fishing check expects separate loops and reports this as a failure.
+
 ### Expected outcomes per build
 
-`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for `main` at v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
+`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for the current `main` checkout. The checks `played_catch_counts`, `toggle_during_charge` and `first_flight_movement_cancels_loop` cover fixes since v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
 
 ### Self-tests and controls
 
@@ -52,6 +68,7 @@ With `control_auto_recast_off`, automatic recasting stays off in that launch. `w
 ## Safety model
 
 - **Isolation.** The game runs with `--mods-path Mods-smoke`. That folder holds only the two smoke mods and a `SMAPI-config.json` that turns off update checks and console input. Builds run with deploy and zip packaging disabled, so the regular `Mods` folder is never written. The launcher refuses a `Mods-smoke` that is a link or that holds anything else.
+- **Local connection.** The multiplayer session starts a single SMAPI process. Before the game's split-screen server starts, the smoke restricts both Lidgren sockets to IPv4 loopback and requests an OS-assigned UDP port. It checks the actual endpoints, two distinct farmers and local-only status. The host and guest each disable saving. Quitting discards the temporary farm, cabin and both players' inventories.
 - **No saves.** Each launch builds an unsaved new game in memory. Saving is blocked in three layers: `Game1.saveOnNewDay` is false, a prefix makes `SaveGame.Save` return without writing, and a day ending after the world is ready aborts the run. The launcher compares the content hashes of the Saves folder before and after each launch. A difference is reported, never "repaired".
 - **No achievements.** Prefixes on the Steam and GOG Galaxy achievement calls block them.
 - **Guards are tested first.** At the title screen, before a world exists, the smoke checks that every guard is installed and works (it calls `SaveGame.Save` without running it, and it calls the achievement method with an id that does not exist). If a guard fails, it quits without creating a world.
@@ -66,20 +83,23 @@ With `control_auto_recast_off`, automatic recasting stays off in that launch. `w
 - **Owned process.** The launcher refuses to start while the game or SMAPI is running. It kills only the process it started, identified by PID and creation time.
 - **Contributor code.** Building and running a pull request runs the contributor's code with your permissions, as testing it by hand does. The guards stop the game's own save and achievement flows, not malicious code. Review the diff before you run it. The launcher refuses a checkout whose build files (`*.csproj`, `*.props`, `*.targets`, `Directory.Build.*`, `NuGet.config`, `global.json`) differ from `main` unless you pass `--accept-build-changes`.
 - **Do not play during a run.** If you start the game while a run is in progress, the launcher detects it, skips the settings and log restore, keeps the backups in the run directory and prints the restore command.
-- **Focus window.** For about 9 s after each launch starts, until the world is ready, the game window is in front and has keyboard focus. Do not type during that time: the keys reach the game. After that the window stays minimized.
+- **Focus window.** The game can take keyboard focus during startup, typically for 10–15 seconds. Avoid typing until the window minimizes.
 
 ## Check catalog
 
 | Check id | Groups | What it proves |
 | --- | --- | --- |
 | `harness_guards_active` | always, `harness` | Every guard is installed and passed its title-screen test, saving on a new day and the focus pause are off, and the window is minimized. |
-| `harness_language_applied` | `harness` | The language given with `--lang` is the game's and SMAPI's language. SKIP without `--lang`. |
+| `harness_language_applied` | `harness`, `multiplayer` | The language given with `--lang` is the game's and SMAPI's language. SKIP without `--lang`. |
 | `cast_driver_lands_partial_power` | `harness`, `cast` | With the window minimized, a simulated manual cast at the Beach pier (83,40) facing south releases near its partial target power (0.5) and lands on fishable water, and no simulated input is left behind. This is the positive control for every recast check. |
 | `world_first_cast_and_catch` | `world-recast` | At the Beach spot, with the window minimized throughout, a manual cast at partial power lands on fishable water and its first catch completes. |
 | `world_recast_continues` | `gameplay`, `regression` | After one manual cast and its catch at the Beach, at least two automatic casts land. The released power is not compared, so it passes on any build that recasts. |
 | `stamina_stop_opens_game_menu` | `gameplay`, `stop` | From an armed loop at the Beach (first catch done, one automatic cast seen), stamina is set to the cost of one cast. The loop stops, the game menu opens, the stamina notice shows, no further cast starts and the player is not exhausted. |
 | `stop_time_stops_recast` | `gameplay`, `stop` | From an armed loop, the stop time is set to the next 10-minute mark. No cast starts once the clock reaches it, the loop stops with the game menu open and the stop-time notice shows. |
 | `movement_stops_recast` | `gameplay`, `stop` | From an armed loop, simulated movement input walks the player east along the pier between two casts. The loop stops with the build's no-water notice and no further cast starts. |
+| `toggle_during_charge` | by id only | Disable the mod during a forced full charge and verify a partial cast with the same rod while the mod is off. |
+| `played_catch_counts` | by id only | With Magic Bait and Curiosity Lure enabled and the tackle slot occupied, the played minigame retains the Cork Bobber and yields three fish for Challenge Bait and two for ordinary bait with forced doubles. Check the count at pull and hold-up, the original attachments and one bait consumed per cast. |
+| `first_flight_movement_cancels_loop` | by id only | A movement key pressed while the first cast is in the air stops the loop with the manual-stop notice. |
 | `landed_movement_cancels_loop` | `gameplay`, `cancel` | A movement key pressed after the cast has landed disarms the loop with the manual-stop notice. |
 | `treasure_auto_collected` | `gameplay`, `regression` | With treasure guaranteed through the mod's option, putting the caught fish away opens the treasure, and its items reach the inventory with no menu left open. Junk catches, which skip the minigame where treasure is decided, are put away and the cast repeated. |
 | `toggle_hotkey_disables_mod` | `gameplay`, `regression` | The mod's toggle key, pressed with an armed loop, turns the mod off and disarms the loop. A second press turns the mod on again. The key writes the mod's `config.json` in `Mods-smoke`, which the launcher resets every run. |
@@ -88,6 +108,8 @@ With `control_auto_recast_off`, automatic recasting stays off in that launch. `w
 | `fair_contest_scene_captured` | `fair` | A screenshot of the fishing minigame. The captured frame itself must show the minigame running with no fade. FAIL if no such frame is captured. |
 | `ice_first_cast_and_catch` | `ice` | After the festival hand-over when the Fair ran first, the Festival of Ice is entered through the host's question and the main event. The smoke places the player on the tile facing an ice hole (70,33), and a manual cast lands in the hole and its first catch completes. |
 | `ice_contest_scene_captured` | `ice` | A screenshot of the ice fishing contest, with the same rule for the captured frame. |
+| `split_screen_join` | `multiplayer` | Two local screens see the same host and farmhand in the unsaved world and the client is connected to this run's loopback server. |
+| `split_screen_fishing` | `multiplayer` | Both catch and recast at the Beach. With `AlwaysMagicBait` and `AlwaysCuriosityLure` enabled, both retain their own equipment and see the other rod's bait, tackle and bobber tile. The guest stops and holds the next catch while the host lands a third cast. |
 | `control_auto_recast_off` | `control` (by id only) | Keeps automatic recasting off in this launch's recast scenarios, as a negative control. |
 | `selftest_timeout` | `selftest` (by id only) | Leaves a held button, the input simulator hook and a changed mod option behind, then exceeds its 2 s timeout. It is reported as FAIL `timeout`, the cleanup message shows what was released and restored, and the next check runs. |
 | `selftest_hang` | `selftest` (by id only) | Never finishes and has no timeout, for the launcher's deadline kill and restore. |
@@ -104,7 +126,7 @@ How the cast checks measure:
 - The manual cast is made with the window minimized. In the world and the ice contest, the game's input simulator hook presses the use-tool button and a held SMAPI press keeps it down. In the Fair minigame, which does not read that hook, the smoke calls the minigame's own key handler with the use-tool key and holds the key with SMAPI. In both cases the button is released when the power reaches the target.
 - The catch is driven by the mod's own options, set in memory: a faster bite, an automatic hook, a skipped minigame, automatic treasure collection, no maximum cast power, no bubble aiming and no stop time.
 
-Each check has its own timeout. A check that exceeds it is reported as FAIL `timeout` and the run continues. Every check fails if the window was not minimized when it started, and the cast checks also fail if the window was restored during the manual cast. A check that needs an earlier check of the same scenario fails if that check was not selected. It skips if that check ran but did not complete. After every check, whatever its outcome, the runner releases all simulated input and clears the input simulator. It also restores the mod options and game state that the check changed. A festival's checks share one scenario, so their changes are restored after the last of them, before the hand-over to the next festival. A run-wide watchdog, the sum of the selected timeouts plus 60 s, fails the run and quits.
+Each check has its own timeout. A check that exceeds it is reported as FAIL `timeout` and the run continues. Every check fails if the window was not minimized when it started, and the cast checks also fail if the window was restored during the manual cast. A festival check that needs an earlier check of the same scenario fails if that check was not selected. It skips if that check ran but did not complete. After every check, whatever its outcome, the runner releases all simulated input and clears the input simulator. It restores the mod options and reusable fixtures. The dedicated multiplayer session discards the two-player world on exit. A festival's checks share one scenario, so their changes are restored after the last of them, before the hand-over to the next festival. A run-wide watchdog, the sum of the selected timeouts plus 60 s, fails the run and quits.
 
 ## Adding a check
 
@@ -117,6 +139,6 @@ Each check has its own timeout. A check that exceeds it is reported as FAIL `tim
 
 ## What stays manual
 
-- **Screenshot review** (about 5 minutes per set): open the PNGs in `smoke/runs/<run-id>/out/` and check the festival scenes (the minigame pond and the ice contest with the player at the hole) for layout and anything that looks wrong. The smoke checks that a capture exists and is not blank. It does not judge what the capture shows.
+- **Screenshot review** (about 5 minutes per set): open the PNGs in `smoke/runs/<run-id>/out/` and check both co-op views (two rods, two bobbers and readable auto-recast text on each side) and the festival scenes (the minigame pond and the ice contest with the player at the hole) for layout and anything that looks wrong. The smoke checks that a capture exists and is not blank. It does not judge what the capture shows.
 - **Other languages**: run the sessions again with `--lang ja` or `--lang zh` to get screenshots in those languages.
-- **Multiplayer** behavior is not covered.
+- **Remote multiplayer.** The split-screen check covers two local screens in one process. Separate computers, online services, connection loss and physical controller input still need separate testing.

@@ -109,7 +109,7 @@ namespace EideeEasyFishing.SmokeTest
 
         private readonly IModHelper _helper;
         private readonly HashSet<SButton> _held = new();
-        private bool _manual;
+        public bool ManualCastPending { get; private set; }
 
         public InputDriver(IModHelper helper)
         {
@@ -117,7 +117,7 @@ namespace EideeEasyFishing.SmokeTest
         }
 
         /// <summary>Whether any simulated input is in effect: a held button, the simulator hook, or a manual cast in progress.</summary>
-        public bool Active => _manual || _held.Count > 0 || SimulatorSet();
+        public bool Active => ManualCastPending || _held.Count > 0 || SimulatorSet();
 
         /// <summary>Holds a button down for this update tick; call again each tick to keep it down.</summary>
         public void Hold(SButton button)
@@ -136,7 +136,7 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>Marks the start or end of a simulated manual cast, so the casts it starts count as manual.</summary>
         public void SetManual(bool manual)
         {
-            _manual = manual;
+            ManualCastPending = manual;
         }
 
         /// <summary>Sets or clears <c>Game1.inputSimulator</c>, a protected internal static field.</summary>
@@ -162,9 +162,9 @@ namespace EideeEasyFishing.SmokeTest
                 Release(button);
                 done.Add($"released {button}");
             }
-            if (_manual)
+            if (ManualCastPending)
             {
-                _manual = false;
+                ManualCastPending = false;
                 done.Add("ended the manual cast");
             }
             try
@@ -262,6 +262,7 @@ namespace EideeEasyFishing.SmokeTest
         public float TargetPower { get; set; }
         public float PowerAtReleaseRequest { get; set; } = -1f;
         public float PowerFirstInAir { get; set; } = -1f;
+        public bool LandedOffWater { get; set; }
         public Point BobberTile { get; set; }
         public bool BobberTileFishable { get; set; }
         public Point PlayerTile { get; set; }
@@ -394,6 +395,8 @@ namespace EideeEasyFishing.SmokeTest
                     if (inAir && observation.PowerFirstInAir < 0f)
                     {
                         observation.PowerFirstInAir = rod.castingPower;
+                        // A recast may start on the landing tick before this coroutine resumes.
+                        input.SetManual(false);
                     }
 
                     if (rod.isFishing && !rod.castedButBobberStillInAir)
@@ -413,6 +416,7 @@ namespace EideeEasyFishing.SmokeTest
                     }
                     if (observation.PowerFirstInAir >= 0f && !inAir && !rod.isFishing)
                     {
+                        observation.LandedOffWater = true;
                         observation.Outcome = "the bobber came down without fishing starting (not fishable water?)";
                         break;
                     }

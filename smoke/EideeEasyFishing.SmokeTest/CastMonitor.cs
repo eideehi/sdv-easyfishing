@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
+using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Tools;
 
@@ -16,7 +17,7 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>The game update count (<c>Game1.ticks</c>) when the rod started the attempt.</summary>
         public int StartTick { get; init; }
 
-        /// <summary>Whether simulated input was in effect when the attempt started.</summary>
+        /// <summary>Whether the cast driver was pressing the use-tool button for this attempt.</summary>
         public bool Manual { get; init; }
 
         public string Location { get; init; }
@@ -41,6 +42,9 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>Why the attempt ended without the bobber landing, or null.</summary>
         public string EndedWithoutLanding { get; set; }
 
+        /// <summary>Whether the attempt has a final outcome: it landed, or ended without landing.</summary>
+        public bool Finished => LandingPixel != null || EndedWithoutLanding != null;
+
         public string Describe()
         {
             string landing = LandingTile is { } tile ? $"({tile.X},{tile.Y}) pixel=({LandingPixel.Value.X:F0},{LandingPixel.Value.Y:F0}) fishable={LandingFishable}" : EndedWithoutLanding ?? "not yet";
@@ -55,10 +59,11 @@ namespace EideeEasyFishing.SmokeTest
         public int Tick { get; init; }
         public string FishId { get; init; }
         public bool WasPerfect { get; init; }
+        public int Count { get; init; }
         public bool FromFishPond { get; init; }
         public bool TreasureCaught { get; init; }
 
-        public string Describe() => $"pull tick={Tick} fish={FishId} perfect={WasPerfect} fromFishPond={FromFishPond} treasure={TreasureCaught}";
+        public string Describe() => $"pull tick={Tick} fish={FishId} count={Count} perfect={WasPerfect} fromFishPond={FromFishPond} treasure={TreasureCaught}";
     }
 
     /// <summary>
@@ -90,6 +95,9 @@ namespace EideeEasyFishing.SmokeTest
         /// </summary>
         public static bool HoldBiteOff { get; set; }
 
+        /// <summary>Why the catch recorder could not be installed, or null.</summary>
+        public static string PullInstallError { get; private set; } = "not installed";
+
         /// <summary>The newest catch pulled out of the water by the player's rod, or null.</summary>
         public static PullRecord LastPull { get; private set; }
 
@@ -115,22 +123,27 @@ namespace EideeEasyFishing.SmokeTest
             try
             {
                 var pull = AccessTools.Method(typeof(FishingRod), nameof(FishingRod.pullFishFromWater));
-                if (pull == null) return;
+                if (pull == null)
+                {
+                    PullInstallError = "missing member StardewValley.Tools.FishingRod.pullFishFromWater";
+                    return;
+                }
                 harmony.Patch(pull, prefix: new HarmonyMethod(typeof(CastMonitor), nameof(PullFishFromWaterPrefix)));
+                PullInstallError = null;
             }
-            catch
+            catch (Exception ex)
             {
-                // A missing recorder shows up as a missing pull in the check that reports it.
+                PullInstallError = $"the catch recorder could not be installed: {ex.GetType().Name}: {ex.Message}";
             }
         }
 
         // Runs inside the game's catch code, so it must never throw.
-        private static void PullFishFromWaterPrefix(FishingRod __instance, string fishId, bool treasureCaught, bool wasPerfect, bool fromFishPond)
+        private static void PullFishFromWaterPrefix(FishingRod __instance, string fishId, bool treasureCaught, bool wasPerfect, bool fromFishPond, int numCaught)
         {
             try
             {
-                if (!ReferenceEquals(__instance, Game1.player?.CurrentTool)) return;
-                LastPull = new PullRecord { Tick = Game1.ticks, FishId = fishId, WasPerfect = wasPerfect, FromFishPond = fromFishPond, TreasureCaught = treasureCaught };
+                if (Context.ScreenId != 0 || !ReferenceEquals(__instance, Game1.player?.CurrentTool)) return;
+                LastPull = new PullRecord { Tick = Game1.ticks, FishId = fishId, Count = numCaught, WasPerfect = wasPerfect, FromFishPond = fromFishPond, TreasureCaught = treasureCaught };
             }
             catch
             {
@@ -143,12 +156,16 @@ namespace EideeEasyFishing.SmokeTest
         {
             try
             {
-                if (!ReferenceEquals(who, Game1.player)) return;
+                if (Context.ScreenId != 0 || !ReferenceEquals(who, Game1.player)) return;
+                // A new attempt can begin on the same tick that the old one lands off water.
+                if (Records.LastOrDefault() is { Finished: false, ReleasePower: not null } previous)
+                    previous.EndedWithoutLanding = "another cast began before fishing started";
+
                 Records.Add(new CastRecord
                 {
                     Index = Records.Count,
                     StartTick = Game1.ticks,
-                    Manual = _input?.Active ?? false,
+                    Manual = _input?.ManualCastPending ?? false,
                     Location = who.currentLocation?.NameOrUniqueName,
                     Rod = __instance
                 });

@@ -521,6 +521,20 @@ if sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}" &
     ok
 else bad "restore incomplete: $(cat "$run_dir/comparison.txt" 2>/dev/null)"; fi
 
+begin "safety: a failed log archive leaves the current log in place for retry"
+make_fixture; prepare_function_run
+mapfile -t prelogs <"$run_dir/snapshots/errorlogs-files.txt"
+printf 'retain this log\n' >"$data/ErrorLogs/SMAPI-latest.txt"
+if ! (
+    cp() {
+        [[ "${!#}" != "$run_dir/errorlogs/"* ]] || return 1
+        command cp "$@"
+    }
+    sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}"
+) && grep -q 'retain this log' "$data/ErrorLogs/SMAPI-latest.txt" &&
+    sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}" &&
+    same_as_orig ErrorLogs/SMAPI-latest.txt; then ok; else bad "log lost or retry failed"; fi
+
 begin "safety: a new non-SMAPI file in ErrorLogs is left in place and reported"
 make_fixture; prepare_function_run
 mapfile -t prelogs <"$run_dir/snapshots/errorlogs-files.txt"
@@ -645,6 +659,37 @@ make_fixture; prepare_function_run
 make_journal 31337 555
 STUB_DOTNET_MODE=fail run_launcher set --mod-checkout "$checkout" --session harness
 if [[ "$last_rc" == 2 ]] && out_has "cleared the journal" && out_has "build failed" && [[ ! -e "$(journal_file)" ]]; then ok; else bad "rc=$last_rc"; fi
+
+begin "safety: partial output stays unpublished, user files restore and recovery retries collection"
+make_fixture; prepare_function_run
+make_journal 31337 555
+src="$game/Mods-smoke/EideeEasyFishing.SmokeTest/out/$(basename "$run_dir")"
+mkdir -p -- "$src"
+echo result >"$src/summary.json"
+echo changed >"$data/default_options"
+if ! (
+    cp() {
+        if [[ "$1" == -r ]]; then
+            command cp "$src/summary.json" "${!#}"
+            return 1
+        fi
+        command cp "$@"
+    }
+    sms_finish_from_journal "$(journal_file)"
+) 2>/dev/null && [[ ! -e "$run_dir/out" && -f "$(journal_file)" ]] && same_as_orig default_options &&
+    sms_recovery_check "$(journal_file)" >/dev/null && [[ ! -e "$(journal_file)" ]] &&
+    cmp -s "$src/summary.json" "$run_dir/out/summary.json"; then ok; else bad "partial output or recovery"; fi
+
+begin "safety: a journal that cannot be removed is never reported cleared"
+make_fixture; prepare_function_run
+make_journal 31337 555
+if (
+    rm() {
+        [[ "${!#}" != "$(journal_file)" ]] || return 1
+        command rm "$@"
+    }
+    ! sms_finish_from_journal "$(journal_file)" && ! sms_recovery_check "$(journal_file)" >/dev/null
+) && [[ -f "$(journal_file)" ]]; then ok; else bad "journal removal failure ignored"; fi
 
 begin "safety: a leftover launching journal refuses even when nothing differs"
 make_fixture; prepare_function_run
@@ -844,6 +889,16 @@ if [[ "$rc1" == 2 && "$out1" == *"refused: --session checks are comma-separated 
     ok
 else bad "rc1=$rc1 rc=$last_rc"; fi
 
+for mixed in "harness,multiplayer" "split_screen_join,regression" "treasure_auto_collected,split_screen_fishing"; do
+    begin "refusal: a later session mixing split-screen and ordinary checks ($mixed) stops before any build or launch"
+    make_fixture
+    run_launcher set --mod-checkout "$checkout" --session harness --session "$mixed"
+    if [[ "$last_rc" == 2 && ! -s "$stub_state/dotnet.log" && ! -s "$stub_state/powershell.log" ]] &&
+        out_has "separate --session" && out_has "refused: invalid session: $mixed" && [[ ! -e "$(journal_file)" ]]; then
+        ok
+    else bad "rc=$last_rc"; fi
+done
+
 begin "refusal: Mods-smoke with an unexpected entry refuses"
 make_fixture
 mkdir -- "$game/Mods-smoke/SomeOtherMod"
@@ -882,6 +937,15 @@ if [[ "$last_rc" == 1 ]] && out_has "the builds changed" && [[ ! -s "$stub_state
 # Whole runs with the fake game
 # ===========================================================================
 printf '{"AutoRecast":false}\n' >"$tmp_root/session-config.json"
+
+begin "refusal: a later session config in Mods-smoke survives the first install"
+make_fixture
+input_config="$game/Mods-smoke/EideeEasyFishing/config.json"
+mkdir -p -- "$(dirname "$input_config")"
+cp "$tmp_root/session-config.json" "$input_config"
+run_launcher set --mod-checkout "$checkout" --session harness --session "harness@$input_config"
+if [[ "$last_rc" == 2 && ! -s "$stub_state/dotnet.log" ]] && out_has "outside Mods-smoke" &&
+    cmp -s "$tmp_root/session-config.json" "$input_config"; then ok; else bad "rc=$last_rc"; fi
 
 begin "run: PASS gives exit 0, installs exactly two mods, restores everything"
 make_fixture
@@ -1046,6 +1110,50 @@ if [[ "$last_rc" == 0 ]] && out_has "as expected harness_language_applied: SKIP"
     grep -q "^profile=$repo_root/smoke/profiles/main.json$" "$rd/session.txt"; then
     ok
 else bad "rc=$last_rc"; fi
+
+begin "profile: language verification must pass when --lang is supplied"
+make_fixture
+STUB_GAME_MODE=pass run_launcher set --mod-checkout "$checkout" --profile main --session harness --lang ja
+if [[ "$last_rc" == 0 ]] && out_has "as expected harness_language_applied: PASS"; then ok; else bad "rc=$last_rc"; fi
+
+begin "multiplayer: a separate session runs only guards, language, join and fishing, in order"
+make_fixture
+STUB_GAME_MODE=pass run_launcher set --mod-checkout "$checkout" --session harness --session multiplayer --lang ja --profile main
+rd="$(the_run_dir)"
+second="${rd%-s1}-s2"
+if [[ "$last_rc" == 0 && "$(grep -c 'Start-Process' "$stub_state/powershell.log")" == 2 ]] &&
+    ! grep -q 'split_screen_' "$rd/expected-checks.txt" &&
+    diff -u <(printf 'check %s\n' harness_guards_active harness_language_applied split_screen_join split_screen_fishing) "$second/expected-checks.txt" &&
+    grep -qF -- "--eef-smoke-run multiplayer --eef-smoke-run-id $(basename -- "$second") --eef-smoke-lang ja" "$stub_state/powershell.log" &&
+    grep -q 'matches profile (5 checks as expected' "$second/profile-comparison.txt" &&
+    grep -q 'Safety comparison: OK' "$second/comparison.txt" && same_as_orig startup_preferences &&
+    same_as_orig ErrorLogs/SMAPI-latest.txt && [[ ! -e "$(journal_file)" ]]; then
+    ok
+else bad "rc=$last_rc"; fi
+
+begin "multiplayer: each check can be selected separately and a fishing failure exits 1"
+make_fixture
+STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="split_screen_fishing=FAIL" \
+    run_launcher set --mod-checkout "$checkout" --session split_screen_join --session split_screen_fishing --profile main
+rd="$(the_run_dir)"
+if [[ "$last_rc" == 1 ]] && out_has "-s1: exit 0" && out_has "-s2: exit 1" &&
+    diff -u <(printf 'check %s\n' harness_guards_active split_screen_join) "$rd/expected-checks.txt" &&
+    diff -u <(printf 'check %s\n' harness_guards_active split_screen_fishing) "${rd%-s1}-s2/expected-checks.txt" &&
+    out_has "MISMATCH split_screen_fishing: expected PASS, got FAIL" && [[ ! -e "$(journal_file)" ]]; then
+    ok
+else bad "rc=$last_rc"; fi
+
+begin "multiplayer: a summary containing only the guard cannot pass"
+make_fixture
+STUB_GAME_MODE=omit run_launcher set --mod-checkout "$checkout" --session multiplayer --lang ja --profile main
+if [[ "$last_rc" == 3 ]] && out_has "summary.json lacks selected checks: harness_language_applied split_screen_join split_screen_fishing" &&
+    same_as_orig startup_preferences && [[ ! -e "$(journal_file)" ]]; then ok; else bad "rc=$last_rc"; fi
+
+begin "profile: --lang cannot silently skip language verification"
+make_fixture
+STUB_GAME_MODE=pass STUB_STATUS_OVERRIDES="harness_language_applied=SKIP" \
+    run_launcher set --mod-checkout "$checkout" --profile main --session harness --lang en
+if [[ "$last_rc" == 1 ]] && out_has "MISMATCH harness_language_applied: expected PASS, got SKIP"; then ok; else bad "rc=$last_rc"; fi
 
 begin "profile: a mismatch gives exit 1"
 make_fixture

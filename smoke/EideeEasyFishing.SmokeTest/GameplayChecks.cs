@@ -9,6 +9,20 @@ using StardewValley.Tools;
 
 namespace EideeEasyFishing.SmokeTest
 {
+    /// <summary>One catch made for a check: what was caught and how it was pulled in.</summary>
+    internal sealed class CatchObservation
+    {
+        public bool Ok { get; set; }
+        public string Detail { get; set; } = "";
+        public string FishId { get; set; }
+        public int Quality { get; set; }
+        public int Count { get; set; }
+        public PullRecord Pull { get; set; }
+        public bool Junk { get; set; }
+
+        public string Describe() => $"fish={FishId} quality={Quality} junk={Junk} {Pull?.Describe() ?? "no pull recorded"}";
+    }
+
     /// <summary>A short manual cast made for a check, and the cast monitor's record of it.</summary>
     internal sealed class LandedCast
     {
@@ -58,6 +72,64 @@ namespace EideeEasyFishing.SmokeTest
         private const string NoWaterNoticeKey = "message.auto-recast.stopped.no-water";
         private const string ManualNoticeKey = "message.auto-recast.stopped.manual";
 
+        /// <summary>Check the count passed to the game and the one used to create the item.</summary>
+        public static IEnumerable<object> PlayedCatchCounts(CheckContext context)
+        {
+            ModAccess mod = context.Mod(out string error);
+            if (mod == null || CastMonitor.PullInstallError != null)
+            {
+                context.Fail(error ?? CastMonitor.PullInstallError);
+                yield break;
+            }
+            if (!Prepare(context, mod, new (string, object)[]
+            {
+                ("AutoRecast", false), ("HitAutomatically", true), ("BiteFaster", true), ("SkipMinigame", false),
+                ("AlwaysMagicBait", true), ("AlwaysCuriosityLure", true), ("AlwaysCaughtDoubleFish", true),
+                ("CaughtDoubleFishOnAnyBait", true), ("AutoCollectFishingTreasure", true)
+            })) yield break;
+
+            var notes = new List<string>();
+            foreach ((string baitId, int expected) in new[] { ("(O)ChallengeBait", 3), ("(O)685", 2) })
+            {
+                var rod = ItemRegistry.Create<FishingRod>("(T)IridiumRod");
+                var bait = ItemRegistry.Create<StardewValley.Object>(baitId, MaxCatchAttempts + 1);
+                var tackle = ItemRegistry.Create<StardewValley.Object>("(O)695");
+                rod.attachments[0] = bait;
+                rod.attachments[1] = tackle;
+                Game1.player.Items[Game1.player.CurrentToolIndex] = rod;
+
+                bool caught = false;
+                for (int attempt = 0; attempt < MaxCatchAttempts && !caught; attempt++)
+                {
+                    bool sawBar = false;
+                    bool originalTackle = false;
+                    var result = new CatchObservation();
+                    foreach (object step in CatchOnce(context, result, bar =>
+                    {
+                        sawBar = true;
+                        originalTackle = bar.bobbers.Contains(tackle.QualifiedItemId);
+                        WinMinigame(bar, perfect: true);
+                    })) yield return step;
+                    int count = sawBar ? expected : 1;
+                    notes.Add($"{baitId} bar={sawBar} tackle={originalTackle} count={result.Count} {result.Describe()}");
+                    if (!result.Ok || result.Pull?.Count != count || result.Count != count ||
+                        (sawBar && !originalTackle) || rod.GetBait() != bait || rod.attachments[1] != tackle ||
+                        bait.Stack != MaxCatchAttempts - attempt)
+                    {
+                        context.Fail(Text.Join($"expected {count} and original attachments after one bait use. {result.Detail}", string.Join("; ", notes)));
+                        yield break;
+                    }
+                    caught = sawBar;
+                }
+                if (!caught)
+                {
+                    context.Fail($"no minigame with {baitId}: {string.Join("; ", notes)}");
+                    yield break;
+                }
+            }
+            context.Pass(string.Join("; ", notes));
+        }
+
         /// <summary>
         /// After one manual cast and its catch at the Beach, at least two automatic casts land.
         /// </summary>
@@ -95,17 +167,20 @@ namespace EideeEasyFishing.SmokeTest
                 yield break;
             }
 
+            // Pulling a fish grants XP and can lower the next cast's cost by 0.1. Set
+            // stamina after that award, while the pull animation still blocks recasting.
+            var automatic = CastMonitor.After(arm.Manual).First(record => !record.Manual);
             var wait = new WaitResult();
-            foreach (object step in Wait.Until(() => Spots.CurrentRod is { isFishing: true, castedButBobberStillInAir: false }, CatchTimeoutMs, wait)) yield return step;
+            foreach (object step in Wait.Until(() => automatic.Caught, CatchTimeoutMs, wait)) yield return step;
             if (!wait.Met)
             {
-                context.Fail($"no automatic cast landed to lower the stamina on: {DescribeLoop(mod)}");
+                context.Fail($"no catch on the automatic cast: {automatic.Describe()} {DescribeLoop(mod)}");
                 yield break;
             }
 
-            // The cast that just landed has already paid its cost; the next one would exhaust.
             if (!RequireLoopOnRod(context, mod, "lowering the stamina")) yield break;
-            float cost = 8f - Game1.player.FishingLevel * 0.1f;
+            int level = Game1.player.FishingLevel;
+            float cost = 8f - level * 0.1f;
             string notice = Notice(mod, StaminaNoticeKey);
             Hud.Remove(notice);
             Game1.player.Stamina = cost;
@@ -116,7 +191,7 @@ namespace EideeEasyFishing.SmokeTest
             if (!wait.Met) problems.Add("the game menu did not open");
             AddStopProblems(mod, notice, CastMonitor.All.Skip(attempts).ToList(), problems);
             if (Game1.player.exhausted.Value || Game1.player.Stamina <= 0f) problems.Add($"the player was exhausted (stamina {Game1.player.Stamina:F1})");
-            Report(context, problems, $"cast cost={cost:F1} stamina now={Game1.player.Stamina:F1} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
+            Report(context, problems, $"fishing level={level}->{Game1.player.FishingLevel} cast cost={cost:F1} stamina now={Game1.player.Stamina:F1} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
         }
 
         /// <summary>
@@ -212,6 +287,51 @@ namespace EideeEasyFishing.SmokeTest
             Report(context, problems, $"moved from ({before.X},{before.Y}) to ({after.X},{after.Y}) at tick {movedTick}, facing {Game1.player.FacingDirection} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
         }
 
+        /// <summary>
+        /// A movement key pressed while the first manual cast is still in the air cancels the armed
+        /// loop with the manual-stop notice.
+        /// </summary>
+        public static IEnumerable<object> FirstFlightMovementCancelsLoop(CheckContext context)
+        {
+            if (!TryRequireLoop(context, out ModAccess mod)) yield break;
+            if (!PrepareLoopCast(context, mod, out SButton move)) yield break;
+            string notice = Notice(mod, ManualNoticeKey);
+            Hud.Remove(notice);
+
+            var spot = new StepResult();
+            foreach (object step in RecastChecks.GoToBeach(spot)) yield return step;
+            if (!spot.Ok)
+            {
+                context.Fail($"the Beach spot is not ready: {spot.Describe()}");
+                yield break;
+            }
+
+            bool pressed = false;
+            bool armedAtPress = false;
+            string pressError = null;
+            var cast = new CastObservation();
+            foreach (object step in ManualCasting.Cast(context.Helper, context.Input, CastRoute.GameInput, ShortCastPower, cast))
+            {
+                if (!pressed && pressError == null && Spots.CurrentRod is { castedButBobberStillInAir: true })
+                {
+                    armedAtPress = LoopArmed(mod);
+                    if (ModButtonPress.TryRaise(context.Helper, move, out pressError)) pressed = true;
+                }
+                yield return step;
+            }
+            for (int tick = 0; tick < 2; tick++) yield return null;
+
+            var problems = new List<string>();
+            if (pressError != null) problems.Add(pressError);
+            else if (!pressed) problems.Add("the cast was never seen in the air, so no key was pressed");
+            else if (!armedAtPress) problems.Add("positive control failed: the loop was not armed when the key was pressed");
+            if (!cast.Landed) problems.Add($"the cast did not land: {cast.Describe()}");
+            if (!cast.MinimizedThroughout) problems.Add("window restored during the cast");
+            if (LoopArmed(mod)) problems.Add("the loop is still armed after landing");
+            if (!Hud.Has(notice)) problems.Add($"the manual-stop notice \"{notice}\" is not shown");
+            Report(context, problems, $"key={move} pressedInFlight={pressed} armedAtPress={armedAtPress} cast: {cast.Describe()} {DescribeLoop(mod)}");
+        }
+
         /// <summary>A movement key pressed after the cast has landed cancels the armed loop with the manual-stop notice.</summary>
         public static IEnumerable<object> LandedMovementCancelsLoop(CheckContext context)
         {
@@ -292,23 +412,23 @@ namespace EideeEasyFishing.SmokeTest
                 context.Fail($"positive control failed: {(manual == null ? "no manual cast was recorded" : "the manual cast did not arm the loop")} ({cast.Describe()})");
                 yield break;
             }
-            if (cast.Landed && cast.BobberTileFishable)
+            if (!cast.MinimizedThroughout || !cast.LandedOffWater)
             {
-                context.Fail($"the manual cast landed on fishable water ({cast.BobberTile.X},{cast.BobberTile.Y}): {cast.Describe()}");
+                context.Fail($"expected a minimized cast that landed off water: {cast.Describe()}");
                 yield break;
             }
 
             List<HUDMessage> ModNotices() => Game1.hudMessages.Where(message => !before.Contains(message) && notices.Contains(message.message)).ToList();
             List<CastRecord> Automatic() => CastMonitor.After(manual).Where(record => !record.Manual).ToList();
             var wait = new WaitResult();
-            foreach (object step in Wait.Until(() => ModNotices().Count > 0 || Automatic().Count > 0, ObserveOffWaterMs, wait)) yield return step;
+            foreach (object step in Wait.Until(() => ModNotices().Count > 0 || (LoopArmed(mod) && Automatic().Count > 0), ObserveOffWaterMs, wait)) yield return step;
 
             List<HUDMessage> shown = ModNotices();
             List<CastRecord> automatic = Automatic();
             bool armed = LoopArmed(mod);
-            string outcome = shown.Count > 0 ? "the mod showed a notice" : automatic.Count > 0 ? "the loop stayed armed and made an automatic cast" : armed ? "the loop stayed armed but made no cast" : "the loop was disarmed without any notice";
+            string outcome = shown.Count > 0 ? "the mod showed a notice" : armed && automatic.Count > 0 ? "the loop stayed armed and made an automatic cast" : armed ? "the loop stayed armed but made no cast" : "the loop was disarmed without any notice";
             string state = $"outcome: {outcome} | armedDuringCast={armedInCast} armedNow={armed} notices={Hud.Describe(shown)} automatic=[{string.Join("; ", automatic.Select(record => record.Describe()))}] | " +
-                $"manual: {manual.Describe()} bobberTile=({cast.BobberTile.X},{cast.BobberTile.Y}) castOutcome={cast.Outcome} | observed {wait.ElapsedMs}ms | new hud={Hud.Describe(Game1.hudMessages.Where(message => !before.Contains(message)))}";
+                $"manual: {manual.Describe()} attempts={CastMonitor.All.Count - first} free={Context.IsPlayerFree} usingTool={Game1.player.UsingTool} inUse={manual.Rod.inUse()} bobberTile=({cast.BobberTile.X},{cast.BobberTile.Y}) castOutcome={cast.Outcome} | observed {wait.ElapsedMs}ms | new hud={Hud.Describe(Game1.hudMessages.Where(message => !before.Contains(message)))}";
             if (wait.Met) context.Pass(state);
             else context.Fail(Text.Join($"within {ObserveOffWaterMs}ms after the off-water first cast {outcome}", state));
         }
@@ -371,6 +491,47 @@ namespace EideeEasyFishing.SmokeTest
             else context.Fail(Text.Join(Game1.activeClickableMenu is ItemGrabMenu ? "the treasure menu stayed open" : "the treasure items did not reach the inventory", state));
         }
 
+        /// <summary>Disabling during a forced charge must leave the same rod usable at partial power.</summary>
+        public static IEnumerable<object> ToggleDuringCharge(CheckContext context)
+        {
+            if (!TryRequireLoop(context, out ModAccess mod)) yield break;
+            if (!mod.TryGetField(KeysField, out object keys, out string error) || keys?.GetType().GetProperty(ToggleKeyProperty)?.GetValue(keys) is not SButton toggle)
+            {
+                context.Fail(error ?? "missing toggle key");
+                yield break;
+            }
+            if (!Prepare(context, mod, new (string, object)[] { ("AlwaysMaxCastPower", true), ("AutoRecast", false) })) yield break;
+            HoldBiteOff(context.Cleanup);
+            var spot = new StepResult();
+            foreach (object step in RecastChecks.GoToBeach(spot)) yield return step;
+            if (!spot.Ok)
+            {
+                context.Fail(spot.Describe());
+                yield break;
+            }
+
+            var rod = Spots.CurrentRod;
+            var first = new CastObservation();
+            bool toggled = false;
+            foreach (object step in ManualCasting.Cast(context.Helper, context.Input, CastRoute.GameInput, 1f, first))
+            {
+                if (!toggled && rod.isTimingCast && rod.castingPower == 1f)
+                    toggled = ModButtonPress.TryRaise(context.Helper, toggle, out error);
+                yield return step;
+            }
+            if (!toggled || !first.Landed || !first.MinimizedThroughout || !mod.TryGetConfig("Enabled", out object enabled, out error) || enabled is not false)
+            {
+                context.Fail($"could not disable mid-charge: {error} {first.Describe()}");
+                yield break;
+            }
+            var second = new LandedCast();
+            foreach (object step in CastAt(context, RecastChecks.GoToBeach, second, 0.5f)) yield return step;
+            string state = $"charge speed={rod.castingTimerSpeed} second cast={second.Record?.Describe()} {second.Detail}";
+            if (!second.Ok || second.Record?.Rod != rod || second.Record.ReleasePower is not (>= 0.45f and <= 0.55f))
+                context.Fail(state);
+            else context.Pass(state);
+        }
+
         /// <summary>
         /// The mod's toggle key, pressed with an armed loop, turns the mod off and disarms the loop.
         /// A second press turns it on again.
@@ -419,6 +580,58 @@ namespace EideeEasyFishing.SmokeTest
             mod.TryGetConfig("Enabled", out enabled, out _);
             if (enabled is not true) problems.Add($"a second press left Enabled={enabled}");
             Report(context, problems, state);
+        }
+
+        /// <summary>
+        /// Plays the game's minigame to a win the way a player does, by keeping the bar on the fish;
+        /// optionally forces the perfect flag. Called on every update while the minigame is open.
+        /// </summary>
+        private static void WinMinigame(BobberBar bar, bool? perfect)
+        {
+            if (perfect is { } value) bar.perfect = value;
+            bar.bobberPosition = bar.bobberBarPos + bar.bobberBarHeight / 2f - 25f;
+            bar.distanceFromCatching = 1f;
+        }
+
+        /// <summary>
+        /// Makes one short cast at the Beach and waits until the catch is held up, records it,
+        /// then puts the catch away as a click does and waits until the player is free again.
+        /// </summary>
+        private static IEnumerable<object> CatchOnce(CheckContext context, CatchObservation observation, System.Action<BobberBar> driveBar = null)
+        {
+            var cast = new LandedCast();
+            foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
+            if (!cast.Ok)
+            {
+                observation.Detail = cast.Detail;
+                yield break;
+            }
+            var wait = new WaitResult();
+            foreach (object step in Wait.Until(() =>
+            {
+                if (driveBar != null && Game1.activeClickableMenu is BobberBar bar) driveBar(bar);
+                return cast.Record.Caught && Spots.CurrentRod is { fishCaught: true };
+            }, CatchTimeoutMs, wait)) yield return step;
+            FishingRod rod = Spots.CurrentRod;
+            if (!wait.Met || rod == null)
+            {
+                observation.Detail = $"the catch did not complete: {cast.Record.Describe()}";
+                yield break;
+            }
+            observation.FishId = rod.whichFish?.QualifiedItemId;
+            observation.Quality = rod.fishQuality;
+            observation.Count = rod.numberOfFishCaught;
+            observation.Junk = rod.lastCatchWasJunk;
+            observation.Pull = CastMonitor.LastPull is { } pull && pull.Tick >= cast.Record.StartTick ? pull : null;
+
+            rod.doneHoldingFish(Game1.player);
+            foreach (object step in Wait.Until(() => !rod.inUse() && !rod.fishCaught && Game1.activeClickableMenu == null && Context.IsPlayerFree, PutAwayTimeoutMs, wait)) yield return step;
+            if (!wait.Met)
+            {
+                observation.Detail = $"the catch was not put away (menu={Game1.activeClickableMenu?.GetType().Name ?? "none"} inUse={rod.inUse()} fishCaught={rod.fishCaught})";
+                yield break;
+            }
+            observation.Ok = true;
         }
 
         private static bool TryRequireLoop(CheckContext context, out ModAccess mod)
@@ -485,7 +698,7 @@ namespace EideeEasyFishing.SmokeTest
         }
 
         /// <summary>Stops any fishing, goes to the spot and makes one short manual cast that must land.</summary>
-        private static IEnumerable<object> CastAt(CheckContext context, Func<StepResult, IEnumerable<object>> goTo, LandedCast result)
+        private static IEnumerable<object> CastAt(CheckContext context, Func<StepResult, IEnumerable<object>> goTo, LandedCast result, float power = ShortCastPower)
         {
             Scenarios.StopFishing();
             var spot = new StepResult();
@@ -498,7 +711,7 @@ namespace EideeEasyFishing.SmokeTest
 
             int before = CastMonitor.All.Count;
             var cast = new CastObservation();
-            foreach (object step in ManualCasting.Cast(context.Helper, context.Input, CastRoute.GameInput, ShortCastPower, cast)) yield return step;
+            foreach (object step in ManualCasting.Cast(context.Helper, context.Input, CastRoute.GameInput, power, cast)) yield return step;
             result.Record = CastMonitor.All.Skip(before).FirstOrDefault(record => record.Manual);
             if (!cast.Landed) result.Detail = $"the cast did not land: {cast.Describe()}";
             else if (!cast.MinimizedThroughout) result.Detail = $"the game window was restored during the cast: {cast.Describe()}";

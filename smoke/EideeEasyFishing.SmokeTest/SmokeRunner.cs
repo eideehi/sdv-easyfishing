@@ -133,6 +133,12 @@ namespace EideeEasyFishing.SmokeTest
         private void OnUpdateTicked(object sender, UpdateTickedEventArgs e)
         {
             if (_finished) return;
+            // SMAPI updates each local screen. Only screen zero owns the run and its watchdog.
+            if (Context.ScreenId != 0)
+            {
+                _facts.SplitScreen?.UpdateGuest();
+                return;
+            }
 
             TrackFirstMinimize();
 
@@ -238,6 +244,16 @@ namespace EideeEasyFishing.SmokeTest
             _monitor.Log($"{LogPrefix} guards verified: {guardReport}", LogLevel.Info);
 
             ApplyRequestedLanguage();
+            if (_selected.Any(check => check.Scenario == SplitScreenScenario.Name))
+            {
+                if (_selected.Any(check => check.Id != CheckCatalog.HarnessGuardsActiveId && !check.Groups.Contains(CheckCatalog.MultiplayerGroup)))
+                {
+                    Abort(ArgumentsFailureId, "split-screen checks require a separate session");
+                    yield break;
+                }
+                _facts.SplitScreen = new SplitScreenScenario();
+                Game1.startingCabins = 1;
+            }
             CreateUnsavedWorld();
 
             // Wait until the world setup day transition has finished and the farmer can act.
@@ -283,6 +299,13 @@ namespace EideeEasyFishing.SmokeTest
                 foreach (object step in RunCheck(check, next))
                 {
                     yield return step;
+                }
+
+                if (_finished) yield break;
+                if (check.Id == CheckCatalog.HarnessGuardsActiveId && _results[^1].Status != CheckStatus.Pass)
+                {
+                    Abort(GuardsFailureId, "guard verification failed after world setup");
+                    yield break;
                 }
 
                 // The next check, or the final quit, starts on the following update tick.
@@ -453,7 +476,7 @@ namespace EideeEasyFishing.SmokeTest
             if (problems.Count > 0)
             {
                 message = Text.Join(message, $"cleanup problems: {string.Join("; ", problems)}");
-                if (status == CheckStatus.Pass) status = CheckStatus.Fail;
+                status = CheckStatus.Fail;
             }
 
             Record(check.Id, status, message, _currentCheckTimer.ElapsedMilliseconds, _currentCheckWindowState);

@@ -22,5 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="Pathoschild.Stardew.ModBuildConfig" Version="4.1.1" />
+    <!-- Use the game's transport for local co-op. The smoke mod must never ship a second copy. -->
+    <Reference Include="Lidgren.Network" HintPath="$(GamePath)/Lidgren.Network.dll" Private="false" />
   </ItemGroup>
 </Project>
