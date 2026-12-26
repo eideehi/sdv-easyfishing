@@ -27,7 +27,5 @@ namespace EideeEasyFishing
                 toggleMod: ParseButton(ToggleMod, SButton.F6),
                 stopAutoRecast: ParseButton(StopAutoRecast, SButton.None));
         }
-
-        public SButton ParseStopAutoRecast() => ParseButton(StopAutoRecast, SButton.None);
     }
 }

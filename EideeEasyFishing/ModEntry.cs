@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using StardewModdingAPI;
 using StardewModdingAPI.Events;
+using StardewModdingAPI.Utilities;
 using StardewValley.Constants;
 using StardewValley.Enchantments;
 using StardewValley;
@@ -14,90 +15,41 @@ namespace EideeEasyFishing
 {
     internal class ModEntry : Mod
     {
-        private const string WildBaitQualifiedItemId = "(O)774";
-        private const string SonarBobberQualifiedItemId = "(O)SonarBobber";
-        private const string MagicBaitQualifiedItemId = "(O)908";
-        private const string CuriosityLureQualifiedItemId = "(O)856";
-        private const string ChallengeBaitQualifiedItemId = "(O)ChallengeBait";
-        private const string DeluxeBaitQualifiedItemId = "(O)DeluxeBait";
-        private const int AutoAdvanceCatchRetryTicks = 30;
-        private const int AutoAdvanceCatchMaxAttempts = 5;
-
-        // The game's nominal tick rate. Used to turn a bobber's flight time into the number of
-        // times FishingRod.tickUpdate can steer it, which is what bounds how far a real player
-        // could have drifted the bobber sideways. This is an estimate, not an exact count: the
-        // flight sprite ends on the first update where its accumulated real elapsed time passes
-        // its interval, so uneven frame pacing changes how many steering ticks actually happen.
-        // Only the sideways tolerance shifts as a result; where a cast lands is unaffected, and
-        // the marker is computed from the same estimate so the two always agree on screen.
-        private const float MillisecondsPerTick = 1000f / 60f;
-
-        // Vanilla lets a cast drift sideways by this much per tick while the bobber is airborne:
-        // 4px for a left/right cast, 2px for an up/down cast. See FishingRod.tickUpdate.
-        private const float SidewaysDriftPerTickHorizontal = 4f;
-        private const float SidewaysDriftPerTickVertical = 2f;
-
-        // Shortest distance a cast can travel. The horizontal branch of the launch code subtracts
-        // 8px from its clamped minimum; the vertical branch does not.
-        private const float MinimumCastReachHorizontal = 120f;
-        private const float MinimumCastReachVertical = 128f;
-
-        private const int BubbleMarkerThickness = 4;
-        private const int BubbleMarkerDashLength = 8;
-        private const int BubbleMarkerDashCount = 5;
-
         private ModConfig _config;
         private ModConfigKeys _keys;
-        private string _stopAutoRecastRaw;
-        private SButton _stopAutoRecastButton = SButton.None;
+        private PerScreen<FishingSession> _sessions;
 
-        private int _delayTick;
-        private bool _syncMinigameState;
-        private float _prevBobberPosition;
-        private float _prevDistanceFromCatching;
-        private float _prevTreasureCatchLevel;
+        internal ModConfig Config => _config;
+        internal ModConfigKeys Keys => _keys;
+        internal FishingRod AutoRecastRod => _sessions.Value.AutoRecastRod;
 
-        private FishingRod _swappedRod;
-        private bool _baitSwapped;
-        private StardewValley.Object _originalBait;
-        private int _swappedTackleSlot = -1;
-        private StardewValley.Object _originalTackle;
-
-        private ItemGrabMenu _autoCollectDeferredMenu;
-
-        private FishingRod _autoRecastRod;
-        private bool _autoRecastStopPending;
-        private bool _autoRecastDispatched;
-        private bool _autoRecastForcePower;
-        private bool _prevRodInUse;
-        private int _autoAdvanceCatchAttempts;
-        private int _autoAdvanceCatchCooldownTicks;
-
-        private FishingRod _bubbleAssistRod;
-        private Vector2 _bubbleAssistTarget;
-        private Vector2 _bubbleAssistVisualCorrection;
-        private Vector2 _bubbleAssistPinnedPosition;
-        private float _bubbleAssistAppliedFraction;
-        private bool _prevCastedInAir;
-        private bool _castOwnedByAutoRecast;
+        private void ApplyConfig(ModConfig config)
+        {
+            config.Controls ??= new ModConfigRawKeys();
+            _config = config;
+            _keys = config.Controls.ParseControls();
+        }
 
         public override void Entry(IModHelper helper)
         {
             I18n.Init(helper.Translation);
 
-            _config = Helper.ReadConfig<ModConfig>();
-            _keys = _config.Controls.ParseControls();
+            ApplyConfig(helper.ReadConfig<ModConfig>());
+            _sessions = new PerScreen<FishingSession>(() => new FishingSession(this));
 
-            helper.Events.Display.MenuChanged += OnMenuChanged;
-            helper.Events.Display.RenderedHud += OnRenderedHud;
-            helper.Events.Display.RenderedWorld += OnRenderedWorld;
-            helper.Events.GameLoop.UpdateTicked += OnUpdateTicked;
+            helper.Events.Display.MenuChanged += (_, e) => _sessions.Value.OnMenuChanged(e);
+            helper.Events.Display.RenderedHud += (_, e) => _sessions.Value.OnRenderedHud(e);
+            helper.Events.Display.RenderedWorld += (_, e) => _sessions.Value.OnRenderedWorld(e);
+            helper.Events.GameLoop.UpdateTicked += (_, _) => _sessions.Value.OnUpdateTicked();
             helper.Events.Input.ButtonPressed += OnButtonPressed;
             helper.Events.GameLoop.GameLaunched += OnGameLaunched;
-            helper.Events.GameLoop.Saving += OnSaving;
-            helper.Events.GameLoop.DayEnding += OnDayEnding;
-            helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
-            helper.Events.Player.Warped += OnWarped;
+            helper.Events.GameLoop.Saving += (_, _) => _sessions.Value.RestoreSwap();
+            helper.Events.GameLoop.DayEnding += (_, _) => _sessions.Value.Reset();
+            helper.Events.GameLoop.ReturnedToTitle += (_, _) => _sessions.Value = new FishingSession(this);
+            helper.Events.Player.Warped += (_, e) =>
+            {
+                if (e.IsLocalPlayer) _sessions.Value.Reset();
+            };
         }
 
         private void OnGameLaunched(object sender, GameLaunchedEventArgs e)
@@ -107,7 +59,7 @@ namespace EideeEasyFishing
 
             configMenu.Register(
                 mod: ModManifest,
-                reset: () => _config = new ModConfig(),
+                reset: () => ApplyConfig(new ModConfig()),
                 save: () => Helper.WriteConfig(_config));
 
             configMenu.AddSectionTitle(
@@ -307,20 +259,169 @@ namespace EideeEasyFishing
                 setValue: value => _config.TreasureCatchSpeedMultiplier = value);
         }
 
-        private void OnMenuChanged(object sender, MenuChangedEventArgs args)
+        private static int StopTimeStepToTime(int step)
+        {
+            if (step <= 0) return 0;
+
+            var minutes = (step - 1) * 10;
+            var time = 600 + (minutes / 60) * 100 + (minutes % 60);
+            return Math.Min(time, 2550);
+        }
+
+        private static int StopTimeToStep(int time)
+        {
+            time = FishingSession.GetEffectiveStopTime(time);
+            if (time == 0) return 0;
+
+            return ((time / 100 - 6) * 60 + time % 100) / 10 + 1;
+        }
+
+        private void OnButtonPressed(object sender, ButtonPressedEventArgs args)
+        {
+            if (!Context.IsWorldReady) return;
+
+            if (args.Button == _keys.ReloadConfig)
+            {
+                ApplyConfig(Helper.ReadConfig<ModConfig>());
+                Game1.addHUDMessage(new HUDMessage(I18n.Message_Config_Reload(), HUDMessage.error_type)
+                {
+                    noIcon = true,
+                    timeLeft = HUDMessage.defaultTime
+                });
+            }
+            else if (args.Button == _keys.ToggleMod)
+            {
+                _config.Enabled = !_config.Enabled;
+                if (!_config.Enabled) _sessions.Value.Disable();
+                Helper.WriteConfig(_config);
+
+                var text = _config.Enabled ? I18n.Message_Mod_Enabled() : I18n.Message_Mod_Disabled();
+                Game1.addHUDMessage(new HUDMessage(text, HUDMessage.error_type)
+                {
+                    noIcon = true,
+                    timeLeft = HUDMessage.defaultTime
+                });
+            }
+            else if (args.Button != SButton.None && args.Button == _keys.StopAutoRecast)
+            {
+                _sessions.Value.CancelAutoRecast();
+                return;
+            }
+
+            if (_config.Enabled && AutoRecastRod != null && IsAutoRecastCancelInput(args.Button))
+                _sessions.Value.CancelAutoRecast();
+        }
+
+        private static bool IsAutoRecastCancelInput(SButton button)
+        {
+            if (button is SButton.ControllerStart or SButton.ControllerB or
+                SButton.DPadUp or SButton.DPadDown or
+                SButton.DPadLeft or SButton.DPadRight)
+            {
+                return true;
+            }
+
+            if (!button.TryGetKeyboard(out var key)) return false;
+
+            return Game1.options.doesInputListContain(Game1.options.menuButton, key) ||
+                   Game1.options.doesInputListContain(Game1.options.moveUpButton, key) ||
+                   Game1.options.doesInputListContain(Game1.options.moveDownButton, key) ||
+                   Game1.options.doesInputListContain(Game1.options.moveLeftButton, key) ||
+                   Game1.options.doesInputListContain(Game1.options.moveRightButton, key);
+        }
+    }
+
+    // SMAPI invokes gameplay events for each local screen. Only settings and key bindings are shared.
+    internal sealed class FishingSession
+    {
+        private const string WildBaitQualifiedItemId = "(O)774";
+        private const string SonarBobberQualifiedItemId = "(O)SonarBobber";
+        private const string MagicBaitQualifiedItemId = "(O)908";
+        private const string CuriosityLureQualifiedItemId = "(O)856";
+        private const string ChallengeBaitQualifiedItemId = "(O)ChallengeBait";
+        private const string DeluxeBaitQualifiedItemId = "(O)DeluxeBait";
+        private const int AutoAdvanceCatchRetryTicks = 30;
+        private const int AutoAdvanceCatchMaxAttempts = 5;
+
+        // The game's nominal tick rate. Used to turn a bobber's flight time into the number of
+        // times FishingRod.tickUpdate can steer it, which is what bounds how far a real player
+        // could have drifted the bobber sideways. This is an estimate, not an exact count: the
+        // flight sprite ends on the first update where its accumulated real elapsed time passes
+        // its interval, so uneven frame pacing changes how many steering ticks actually happen.
+        // Only the sideways tolerance shifts as a result; where a cast lands is unaffected, and
+        // the marker is computed from the same estimate so the two always agree on screen.
+        private const float MillisecondsPerTick = 1000f / 60f;
+
+        // Vanilla lets a cast drift sideways by this much per tick while the bobber is airborne:
+        // 4px for a left/right cast, 2px for an up/down cast. See FishingRod.tickUpdate.
+        private const float SidewaysDriftPerTickHorizontal = 4f;
+        private const float SidewaysDriftPerTickVertical = 2f;
+
+        // Shortest distance a cast can travel. The horizontal branch of the launch code subtracts
+        // 8px from its clamped minimum; the vertical branch does not.
+        private const float MinimumCastReachHorizontal = 120f;
+        private const float MinimumCastReachVertical = 128f;
+
+        private const int BubbleMarkerThickness = 4;
+        private const int BubbleMarkerDashLength = 8;
+        private const int BubbleMarkerDashCount = 5;
+
+        private readonly ModEntry _mod;
+        private ModConfig Config => _mod.Config;
+        internal FishingRod AutoRecastRod => _autoRecastRod;
+
+        internal FishingSession(ModEntry mod)
+        {
+            _mod = mod;
+        }
+
+        private BobberBar _minigame;
+        private bool _catchCountResolved;
+        private float _prevBobberPosition;
+        private float _prevDistanceFromCatching;
+        private float _prevTreasureCatchLevel;
+
+        private FishingRod _swappedRod;
+        private bool _baitSwapped;
+        private StardewValley.Object _originalBait;
+        private int _swappedTackleSlot = -1;
+        private StardewValley.Object _originalTackle;
+
+        private ItemGrabMenu _autoCollectDeferredMenu;
+
+        private (SButton Button, int Time, string Locale, SpriteFont Font, int Width) _hudKey;
+        private string _hudText;
+        private float _hudWidth;
+        private FishingRod _autoRecastRod;
+        private bool _autoRecastStopPending;
+        private bool _autoRecastDispatched;
+        private int _recastReadyTicks;
+        private bool _autoRecastForcePower;
+        private FishingRod _chargingRod;
+        private int _autoAdvanceCatchAttempts;
+        private int _autoAdvanceCatchCooldownTicks;
+
+        private FishingRod _bubbleAssistRod;
+        private Vector2 _bubbleAssistTarget;
+        private Vector2 _bubbleAssistVisualCorrection;
+        private Vector2 _bubbleAssistPinnedPosition;
+        private float _bubbleAssistAppliedFraction;
+        private bool _prevCastedInAir;
+        private bool _castOwnedByAutoRecast;
+
+        internal void OnMenuChanged(MenuChangedEventArgs args)
         {
             var player = Game1.player;
             if (player is not { IsLocalPlayer: true }) return;
             if (player.CurrentTool is not FishingRod rod) return;
             if (args.NewMenu is not BobberBar bar) return;
-            if (!_config.Enabled) return;
+            if (!Config.Enabled) return;
 
             // Capture original bait id before RestoreSwap clears it, so we can replay the
             // BobberBar-constructor effects the synthetic Magic Bait swap suppressed.
             var swappedAwayBaitId = (_baitSwapped && _swappedRod == rod) ? _originalBait?.QualifiedItemId : null;
 
-            // BobberBar opening means DoFunction's getFish has already run and the fish is locked.
-            // Restore now so doneFishing's consumption path sees the player's original bait/tackle.
+            // Normally restored on hit. Keep this fallback for a bar opened without a hit animation.
             RestoreSwap();
 
             // Replay constructor-time bait effects that the swap masked. Wild Bait reads from
@@ -337,18 +438,18 @@ namespace EideeEasyFishing
                 bar.bobberBarPos = 568 - bar.bobberBarHeight;
             }
 
-            if (_config.AlwaysSonarBobber && bar.bobbers != null &&
+            if (Config.AlwaysSonarBobber && bar.bobbers != null &&
                 !bar.bobbers.Contains(SonarBobberQualifiedItemId))
             {
                 bar.bobbers.Add(SonarBobberQualifiedItemId);
             }
 
-            if (_config.AlwaysMaxFishQuality)
+            if (Config.AlwaysMaxFishQuality)
             {
                 bar.fishQuality = 4;
             }
 
-            if (_config.AlwaysMaxFishSize)
+            if (Config.AlwaysMaxFishSize)
             {
                 // BobberBar constructor adds +1 to the rolled size, so a perfect maxFishSize roll yields maxFishSize+1.
                 bar.fishSize = bar.maxFishSize + 1;
@@ -356,23 +457,13 @@ namespace EideeEasyFishing
 
             ApplyTreasureState(rod, bar);
 
-            if (!_config.SkipMinigame)
+            if (!Config.SkipMinigame)
             {
-                _delayTick = 8;
-                _syncMinigameState = true;
-                _prevBobberPosition = 0f;
-                _prevDistanceFromCatching = 0f;
-                _prevTreasureCatchLevel = 0f;
-
-                // BobberBar starts at 0.3 in normal play and 0.1 for the tutorial in 1.6.15.
-                if (bar.distanceFromCatching != 0.1f)
-                {
-                    bar.distanceFromCatching = 0.3f;
-                }
+                SyncMinigame(bar);
             }
             else
             {
-                var numCaught = GetDesiredFishCaughtCount(rod, bar, allowLuckyDoubleFish: true);
+                var numCaught = GetDesiredFishCaughtCount(rod, bar, skip: true);
 
                 if (Game1.isFestival())
                 {
@@ -387,48 +478,52 @@ namespace EideeEasyFishing
             }
         }
 
-        private void OnRenderedHud(object sender, RenderedHudEventArgs args)
+        internal void OnRenderedHud(RenderedHudEventArgs args)
         {
-            if (_autoRecastRod == null || _autoRecastStopPending ||
+            if (_autoRecastRod == null || !Config.Enabled || _autoRecastStopPending ||
                 Game1.activeClickableMenu != null || Game1.eventUp)
             {
                 return;
             }
 
-            var stopButton = GetStopAutoRecastButton();
-            var hasStopKey = stopButton != SButton.None;
-            var stopTime = GetEffectiveStopTime(_config.StopAutoRecastAtTime);
-            var hasStopTime = stopTime != 0;
-            string text;
-            if (hasStopKey && hasStopTime)
+            var stopButton = _mod.Keys.StopAutoRecast;
+            var stopTime = GetEffectiveStopTime(Config.StopAutoRecastAtTime);
+            // The clock occupies much of the right side of a split-screen viewport.
+            var width = Math.Max(1, (Game1.dayTimeMoneyBox?.xPositionOnScreen ?? Game1.uiViewport.Width) - 32);
+            var key = (stopButton, stopTime, _mod.Helper.Translation.Locale, Game1.smallFont, width);
+            if (_hudText == null || _hudKey != key)
             {
-                text = I18n.Message_AutoRecast_Hud_KeyTime(
-                    stopButton.ToString(),
-                    Game1.getTimeOfDayString(stopTime));
-            }
-            else if (hasStopKey)
-            {
-                text = I18n.Message_AutoRecast_Hud_Key(stopButton.ToString());
-            }
-            else if (hasStopTime)
-            {
-                text = I18n.Message_AutoRecast_Hud_Time(
-                    Game1.getTimeOfDayString(stopTime));
-            }
-            else
-            {
-                text = I18n.Message_AutoRecast_Hud_None();
+                _hudText = (stopButton, stopTime) switch
+                {
+                    (SButton.None, 0) => I18n.Message_AutoRecast_Hud_None(),
+                    (SButton.None, _) => I18n.Message_AutoRecast_Hud_Time(Game1.getTimeOfDayString(stopTime)),
+                    (_, 0) => I18n.Message_AutoRecast_Hud_Key(stopButton.ToString()),
+                    _ => I18n.Message_AutoRecast_Hud_KeyTime(stopButton.ToString(), Game1.getTimeOfDayString(stopTime))
+                };
+                _hudWidth = Game1.smallFont.MeasureString(_hudText).X;
+                if (_hudWidth > width)
+                {
+                    _hudText = Game1.parseText(_hudText, Game1.smallFont, width);
+                    _hudWidth = Game1.smallFont.MeasureString(_hudText).X;
+                }
+                _hudKey = key;
             }
 
-            var textSize = Game1.smallFont.MeasureString(text);
-            var position = new Vector2((Game1.uiViewport.Width - textSize.X) / 2f, 16f);
-
-            Utility.drawTextWithShadow(args.SpriteBatch, text, Game1.smallFont, position, Game1.textColor);
+            var x = Math.Min((Game1.uiViewport.Width - _hudWidth) / 2f, width + 16f - _hudWidth);
+            var y = 16;
+            for (int i = 0; i < Game1.onScreenMenus.Count; i++)
+            {
+                // Toolbar.yPositionOnScreen is just below its last row when it moves to the top.
+                if (Game1.onScreenMenus[i] is Toolbar toolbar && toolbar.yPositionOnScreen < Game1.uiViewport.Height / 2)
+                    y = Math.Max(y, toolbar.yPositionOnScreen);
+            }
+            var position = new Vector2(Math.Max(16f, x), y);
+            Utility.drawTextWithShadow(args.SpriteBatch, _hudText, Game1.smallFont, position, Game1.textColor);
         }
 
-        private void OnRenderedWorld(object sender, RenderedWorldEventArgs args)
+        internal void OnRenderedWorld(RenderedWorldEventArgs args)
         {
-            if (!_config.Enabled || !_config.ShowFishingBubbleMarker || !Context.IsWorldReady) return;
+            if (!Config.Enabled || !Config.ShowFishingBubbleMarker || !Context.IsWorldReady) return;
             if (Game1.player is not { IsLocalPlayer: true } player) return;
 
             var location = player.currentLocation;
@@ -500,183 +595,148 @@ namespace EideeEasyFishing
             }
         }
 
-        private void OnUpdateTicked(object sender, UpdateTickedEventArgs args)
+        internal void OnUpdateTicked()
         {
-            if (!_config.Enabled)
+            var player = Game1.player;
+            var rod = player is { IsLocalPlayer: true } ? player.CurrentTool as FishingRod : null;
+
+            // inUse() falls to false in flight and can rise again on landing or when a fish
+            // is held up. Only the start of a cast may arm the loop, even across a toggle.
+            var wasCharging = _chargingRod;
+            _chargingRod = rod != null && (rod.isTimingCast || rod.isCasting) ? rod : null;
+            if (!Config.Enabled)
             {
-                // Defensive: undo any in-flight swap if the mod was disabled outside the hotkey path.
-                RestoreSwap();
-                ClearAutoRecast();
-                ResetBubbleCastAssist();
+                // Keep observing the cast so re-enabling cannot claim a cast already in progress.
+                Disable();
+                if (rod == null || (!rod.inUse() && !rod.castedButBobberStillInAir)) _castOwnedByAutoRecast = false;
+                if (Game1.activeClickableMenu != _autoCollectDeferredMenu) _autoCollectDeferredMenu = null;
+                _prevCastedInAir = rod?.castedButBobberStillInAir ?? false;
                 return;
             }
 
-            UpdateSwapState();
-            UpdateAutoRecast();
+            UpdateSwapState(rod);
+            UpdateAutoRecast(rod, _chargingRod != null && _chargingRod != wasCharging);
             // Runs after UpdateAutoRecast so _castOwnedByAutoRecast is already set for a cast the
             // loop dispatched on this same tick.
-            UpdateBubbleCastAssist();
+            UpdateBubbleCastAssist(player, rod);
             UpdateFishingTreasureAutoCollect();
 
-            var player = Game1.player;
-            if (player is not { IsLocalPlayer: true }) return;
-
-            if (player.CurrentTool is FishingRod rod)
+            if (rod != null)
             {
-                if ((_config.AlwaysMaxCastPower || _autoRecastForcePower) && rod.isTimingCast)
+                // Retain the recovery for a live rod whose charge speed was already zero.
+                if (rod.castingTimerSpeed == 0f) rod.castingTimerSpeed = 0.001f;
+                if ((Config.AlwaysMaxCastPower || _autoRecastForcePower) && rod.isTimingCast)
                 {
-                    rod.castingTimerSpeed = 0;
-                    rod.castingPower = 1;
-                }
-                else if (rod.castingTimerSpeed == 0f)
-                {
-                    // Restore the vanilla charge speed we zero out above. castingTimerSpeed is
-                    // [XmlIgnore] (default 0.001f) and never reset per-cast, so leaving it at 0
-                    // would pin the cast bar at 0 once the option is off, until the rod is rebuilt.
-                    rod.castingTimerSpeed = 0.001f;
+                    // Vanilla clamps at 1 and reverses the speed before checking for release.
+                    // Keep the charge moving towards 1 so disabling mid-charge never strands it at zero.
+                    rod.castingTimerSpeed = Math.Abs(rod.castingTimerSpeed);
+                    rod.castingPower = 1f;
                 }
 
-                if (_config.BiteFaster && !rod.isNibbling && rod.isFishing && !rod.isReeling &&
+                if (Config.BiteFaster && !rod.isNibbling && rod.isFishing && !rod.isReeling &&
                     !rod.pullingOutOfWater && !rod.hit)
                 {
                     rod.timeUntilFishingBite = 0;
                 }
 
-                if (_config.HitAutomatically && rod.isNibbling && rod.isFishing && !rod.isReeling &&
+                if (Config.HitAutomatically && rod.isNibbling && rod.isFishing && !rod.isReeling &&
                     !rod.pullingOutOfWater && !rod.hit)
                 {
                     Farmer.useTool(player);
                 }
 
-                if (!_config.SkipMinigame && _config.AlwaysCaughtDoubleFish)
+                if (Game1.activeClickableMenu is BobberBar bar)
                 {
-                    rod.numberOfFishCaught = GetDesiredFishCaughtCount(rod, Game1.activeClickableMenu as BobberBar,
-                        allowLuckyDoubleFish: false);
+                    UpdateMinigame(rod, bar);
+                    return;
                 }
             }
-
-            if (Game1.activeClickableMenu is BobberBar bar && !_config.SkipMinigame)
-            {
-                if (_config.AlwaysMaxFishQuality && bar.fishQuality != 4)
-                {
-                    bar.fishQuality = 4;
-                }
-
-                if (_config.AlwaysMaxFishSize)
-                {
-                    var targetSize = bar.maxFishSize + 1;
-                    if (bar.fishSize != targetSize)
-                    {
-                        bar.fishSize = targetSize;
-                    }
-                }
-
-                if (_delayTick > 0)
-                {
-                    _delayTick--;
-                }
-                else if (_syncMinigameState)
-                {
-                    _prevBobberPosition = bar.bobberPosition;
-                    _prevDistanceFromCatching = bar.distanceFromCatching;
-                    _prevTreasureCatchLevel = bar.treasureCatchLevel;
-                    _syncMinigameState = false;
-                }
-                else
-                {
-                    if (_config.FishEasyCaught)
-                    {
-                        bar.bobberPosition = bar.bobberBarPos + (bar.bobberBarHeight / 2f) - 25;
-                    }
-
-                    if (_config.TreasureEasyCaught)
-                    {
-                        bar.treasurePosition = bar.bobberBarPos + (bar.bobberBarHeight / 2f) - 25;
-                    }
-
-                    if (_prevBobberPosition != 0 && bar.bobberPosition != 0 &&
-                        _prevBobberPosition != bar.bobberPosition)
-                    {
-                        if (_prevBobberPosition > bar.bobberPosition)
-                        {
-                            bar.bobberPosition = _prevBobberPosition - ((_prevBobberPosition - bar.bobberPosition) *
-                                                                        _config.FishMovementSpeedMultiplier);
-                        }
-                        else
-                        {
-                            bar.bobberPosition = _prevBobberPosition + ((bar.bobberPosition - _prevBobberPosition) *
-                                                                        _config.FishMovementSpeedMultiplier);
-                        }
-                    }
-
-                    if (_prevDistanceFromCatching != 0 && bar.distanceFromCatching != 0 &&
-                        _prevDistanceFromCatching != bar.distanceFromCatching)
-                    {
-                        // These multipliers adjust the per-frame progress change after the game has already
-                        // calculated it; they do not replace the game's internal penalty modifier.
-                        if (_prevDistanceFromCatching > bar.distanceFromCatching)
-                        {
-                            bar.distanceFromCatching = _prevDistanceFromCatching -
-                                                       ((_prevDistanceFromCatching - bar.distanceFromCatching) *
-                                                        _config.ProgressBarDecreaseMultiplier);
-                        }
-                        else
-                        {
-                            bar.distanceFromCatching = _prevDistanceFromCatching +
-                                                       ((bar.distanceFromCatching - _prevDistanceFromCatching) *
-                                                        _config.ProgressBarIncreaseMultiplier);
-                        }
-
-                        bar.distanceFromCatching = Math.Max(0f, Math.Min(1f, bar.distanceFromCatching));
-                    }
-
-                    if (_prevTreasureCatchLevel != 0 && bar.treasureCatchLevel != 0 &&
-                        _prevTreasureCatchLevel != bar.treasureCatchLevel)
-                    {
-                        bar.treasureCatchLevel = _prevTreasureCatchLevel +
-                                                 ((bar.treasureCatchLevel - _prevTreasureCatchLevel) *
-                                                  _config.TreasureCatchSpeedMultiplier);
-                    }
-                }
-
-                _prevBobberPosition = bar.bobberPosition;
-                _prevDistanceFromCatching = bar.distanceFromCatching;
-                _prevTreasureCatchLevel = bar.treasureCatchLevel;
-            }
+            _minigame = null;
         }
 
-        private void UpdateAutoRecast()
+        private void SyncMinigame(BobberBar bar)
         {
-            if (!Context.IsWorldReady)
+            _minigame = bar;
+            _catchCountResolved = false;
+            _prevBobberPosition = bar.bobberPosition;
+            _prevDistanceFromCatching = bar.distanceFromCatching;
+            _prevTreasureCatchLevel = bar.treasureCatchLevel;
+        }
+
+        private void UpdateMinigame(FishingRod rod, BobberBar bar)
+        {
+            // Resync if the mod was enabled partway through a minigame.
+            if (_minigame != bar) SyncMinigame(bar);
+
+            if (Config.AlwaysMaxFishQuality) bar.fishQuality = 4;
+            if (Config.AlwaysMaxFishSize) bar.fishSize = bar.maxFishSize + 1;
+
+            if (bar.fadeOut)
+            {
+                // The game has committed to a win, loss or cancellation. Never scale that result.
+                // Once the UI shrinks, BobberBar reads a positive challenge counter as its final
+                // count. Use that override only for a successful double, before pullFishFromWater.
+                if (!_catchCountResolved && bar.scale < 1f && bar.distanceFromCatching > 0.9f &&
+                    bar.challengeBaitFishes < 0 && (Config.AlwaysCaughtDoubleFish || Config.CaughtDoubleFishOnAnyBait))
+                {
+                    _catchCountResolved = true;
+                    if (GetDesiredFishCaughtCount(rod, bar, skip: false) == 2)
+                        bar.challengeBaitFishes = 2;
+                }
+                return;
+            }
+
+            if (bar.fadeIn) return;
+
+            if (Config.FishEasyCaught)
+                bar.bobberPosition = bar.bobberBarPos + bar.bobberBarHeight / 2f - 25f;
+            if (Config.TreasureEasyCaught)
+                bar.treasurePosition = bar.bobberBarPos + bar.bobberBarHeight / 2f - 25f;
+
+            bar.bobberPosition = ScaleChange(_prevBobberPosition, bar.bobberPosition,
+                Config.FishMovementSpeedMultiplier, 532f);
+            var multiplier = bar.distanceFromCatching < _prevDistanceFromCatching
+                ? Config.ProgressBarDecreaseMultiplier : Config.ProgressBarIncreaseMultiplier;
+            bar.distanceFromCatching = ScaleChange(_prevDistanceFromCatching, bar.distanceFromCatching, multiplier, 1f);
+            if (!bar.treasureCaught)
+                bar.treasureCatchLevel = ScaleChange(_prevTreasureCatchLevel, bar.treasureCatchLevel,
+                    Config.TreasureCatchSpeedMultiplier, 1f);
+
+            _prevBobberPosition = bar.bobberPosition;
+            _prevDistanceFromCatching = bar.distanceFromCatching;
+            _prevTreasureCatchLevel = bar.treasureCatchLevel;
+        }
+
+        private static float ScaleChange(float previous, float current, float multiplier, float maximum)
+        {
+            if (!float.IsFinite(multiplier) || multiplier < 0f) multiplier = 1f;
+            return Math.Clamp(previous + (current - previous) * multiplier, 0f, maximum);
+        }
+
+        private void UpdateAutoRecast(FishingRod currentRod, bool startedCast)
+        {
+            if (_autoRecastRod == null && !startedCast) return;
+            if (!Context.IsWorldReady || !Config.AutoRecast || currentRod == null || Game1.eventUp || Game1.currentMinigame != null)
             {
                 ClearAutoRecast();
-                UpdateRodUseState(null, out _);
                 return;
             }
 
             var player = Game1.player;
-            var currentRod = player is { IsLocalPlayer: true }
-                ? player.CurrentTool as FishingRod
-                : null;
-            var wasRodInUse = UpdateRodUseState(currentRod, out var rodInUse);
-
             if (_autoRecastRod == null)
             {
-                if (currentRod != null && !wasRodInUse && rodInUse && IsAutoRecastEligible())
-                {
-                    _autoRecastRod = currentRod;
-                }
+                if (startedCast) _autoRecastRod = currentRod;
                 return;
             }
 
             var autoRecastRod = _autoRecastRod;
-            if (player is not { IsLocalPlayer: true } ||
-                currentRod != autoRecastRod || !IsAutoRecastEligible())
+            if (currentRod != autoRecastRod)
             {
                 ClearAutoRecast();
                 return;
             }
 
+            var rodInUse = currentRod.inUse();
             if (_autoRecastDispatched && rodInUse)
             {
                 _autoRecastDispatched = false;
@@ -707,7 +767,7 @@ namespace EideeEasyFishing
                 return;
             }
 
-            var stopTime = GetEffectiveStopTime(_config.StopAutoRecastAtTime);
+            var stopTime = GetEffectiveStopTime(Config.StopAutoRecastAtTime);
             if (stopTime != 0 &&
                 Game1.timeOfDay >= stopTime &&
                 !_autoRecastStopPending)
@@ -754,7 +814,21 @@ namespace EideeEasyFishing
                 return;
             }
 
-            if (!readyToRecast) return;
+            if (!readyToRecast)
+            {
+                _recastReadyTicks = 0;
+                return;
+            }
+
+            // Peers poll startCasting before doneFishing. Give the previous catch a
+            // separate farmer update and time to play out before starting the next cast.
+            if (Context.IsMultiplayer && _recastReadyTicks <
+                Game1.Multiplayer.farmerDeltaBroadcastPeriod + Game1.Multiplayer.interpolationTicks())
+            {
+                _recastReadyTicks++;
+                return;
+            }
+            _recastReadyTicks = 0;
 
             if (!IsFullPowerCastFishable(player))
             {
@@ -767,6 +841,7 @@ namespace EideeEasyFishing
             }
 
             player.BeginUsingTool();
+            _chargingRod = autoRecastRod;
             _autoRecastDispatched = true;
             _autoRecastForcePower = true;
             // Marks this cast as loop-initiated for the whole of its life. The two flags above
@@ -775,18 +850,15 @@ namespace EideeEasyFishing
             _castOwnedByAutoRecast = true;
         }
 
-        private void UpdateBubbleCastAssist()
+        private void UpdateBubbleCastAssist(Farmer player, FishingRod rod)
         {
-            if (!Context.IsWorldReady)
+            if (rod == null || !Context.IsWorldReady)
             {
-                ResetBubbleCastAssist();
+                if (_prevCastedInAir || _castOwnedByAutoRecast) ResetBubbleCastAssist();
                 return;
             }
 
-            var player = Game1.player;
-            var rod = player is { IsLocalPlayer: true } ? player.CurrentTool as FishingRod : null;
-
-            var bobberInAir = rod?.castedButBobberStillInAir ?? false;
+            var bobberInAir = rod.castedButBobberStillInAir;
             var bobberWasInAir = _prevCastedInAir;
             _prevCastedInAir = bobberInAir;
 
@@ -794,8 +866,8 @@ namespace EideeEasyFishing
             {
                 // Stop writing the moment the bobber lands. From here the game animates bobber.Y
                 // itself every tick, and holding it at a fixed point would freeze that bob.
-                ClearBubbleCastAssist();
-                if (bobberWasInAir || rod == null || !rod.inUse())
+                if (_bubbleAssistRod != null) ClearBubbleCastAssist();
+                if (_castOwnedByAutoRecast && (bobberWasInAir || !rod.inUse()))
                 {
                     _castOwnedByAutoRecast = false;
                 }
@@ -807,10 +879,10 @@ namespace EideeEasyFishing
             {
                 // Decide once, on the tick the bobber leaves the rod. A later tick would be
                 // reading a launch point the game has already nudged sideways.
-                if (bobberWasInAir || !_config.CastAtFishingBubbles || _castOwnedByAutoRecast) return;
+                if (bobberWasInAir || !Config.CastAtFishingBubbles || _castOwnedByAutoRecast) return;
                 if (!TryStartBubbleCastAssist(player, rod)) return;
             }
-            else if (_bubbleAssistRod != rod)
+            else if (_bubbleAssistRod != rod || !Config.CastAtFishingBubbles)
             {
                 ClearBubbleCastAssist();
                 return;
@@ -923,7 +995,7 @@ namespace EideeEasyFishing
                 distanceAcross = Math.Abs(target.X - standingPixel.X);
             }
 
-            if (_config.WidenBubbleCastAssist)
+            if (Config.WidenBubbleCastAssist)
             {
                 // Widening lifts the sideways limit only. The distance test still uses this
                 // cast's own reach, so the bobber never travels further than it would have.
@@ -995,30 +1067,6 @@ namespace EideeEasyFishing
             _castOwnedByAutoRecast = false;
         }
 
-        private bool UpdateRodUseState(FishingRod rod, out bool rodInUse)
-        {
-            var wasRodInUse = _prevRodInUse;
-            rodInUse = rod?.inUse() ?? false;
-            _prevRodInUse = rodInUse;
-            return wasRodInUse;
-        }
-
-        private bool IsAutoRecastEligible()
-        {
-            return _config.Enabled && _config.AutoRecast;
-        }
-
-        private SButton GetStopAutoRecastButton()
-        {
-            var raw = _config.Controls.StopAutoRecast;
-            if (!string.Equals(raw, _stopAutoRecastRaw, StringComparison.Ordinal))
-            {
-                _stopAutoRecastRaw = raw;
-                _stopAutoRecastButton = _config.Controls.ParseStopAutoRecast();
-            }
-            return _stopAutoRecastButton;
-        }
-
         // The upper bound is 1:50 AM (2550), not the game's 2:00 AM end-of-day (2600). At 2600 the
         // vanilla Game1.UpdateOther pass-out check (timeOfDay >= 2600) runs inside the game update,
         // before SMAPI raises UpdateTicked where this loop opens its stop menu, so a 2600 threshold
@@ -1029,7 +1077,7 @@ namespace EideeEasyFishing
             return time >= 600 && time <= 2550 && time % 10 == 0 && time % 100 <= 50;
         }
 
-        private static int GetEffectiveStopTime(int time)
+        internal static int GetEffectiveStopTime(int time)
         {
             // Preserve configs written by the initial implementation: 2600 was previously accepted,
             // but waiting until then loses the race with the game's 2:00 AM pass-out check.
@@ -1037,29 +1085,11 @@ namespace EideeEasyFishing
             return IsValidStopTime(time) ? time : 0;
         }
 
-        private static int StopTimeStepToTime(int step)
-        {
-            if (step <= 0) return 0;
-
-            var minutes = (step - 1) * 10;
-            var time = 600 + (minutes / 60) * 100 + (minutes % 60);
-            return Math.Min(time, 2550);
-        }
-
-        private static int StopTimeToStep(int time)
-        {
-            if (time == 2600) time = 2550;
-            if (!IsValidStopTime(time)) return 0;
-
-            return ((time / 100 - 6) * 60 + time % 100) / 10 + 1;
-        }
-
         private static bool WouldNextCastExhaust(Farmer player, FishingRod rod)
         {
-            // Only stop when the next cast would really cost stamina. FishingRod.DoFunction skips the
-            // deduction entirely for an Efficient rod, and Farmer.Stamina ignores every decrease while
-            // Statue of Blessings (Blessing of Waters) is active, so a live reading alone is not enough:
-            // in both cases stamina stays put and a cost-based stop would strand the loop forever.
+            // beginUsing rejects even free casts at or below one stamina. Above that threshold
+            // skip the cost check when the rod is Efficient or stamina loss is suppressed.
+            if (player.Stamina <= 1f) return true;
             if (rod.hasEnchantmentOfType<EfficientToolEnchantment>()) return false;
             if (player.hasBuff("statue_of_blessings_2")) return false;
 
@@ -1108,16 +1138,15 @@ namespace EideeEasyFishing
 
         private void UpdateFishingTreasureAutoCollect()
         {
-            if (!Context.IsWorldReady || Game1.player is not { IsLocalPlayer: true } ||
-                Game1.activeClickableMenu is not ItemGrabMenu grab ||
-                grab.context is not FishingRod)
+            if (Game1.activeClickableMenu is not ItemGrabMenu grab || grab.context is not FishingRod ||
+                !Context.IsWorldReady || Game1.player is not { IsLocalPlayer: true })
             {
                 // The fishing menu is gone, so a menu handed back earlier can be forgotten.
                 _autoCollectDeferredMenu = null;
                 return;
             }
 
-            if (!_config.AutoCollectFishingTreasure) return;
+            if (!Config.AutoCollectFishingTreasure) return;
 
             // Once a menu is handed back to the player it stays theirs until they close it. Game1's
             // exitActiveMenu just nulls activeClickableMenu without running cleanupBeforeExit or the
@@ -1159,23 +1188,25 @@ namespace EideeEasyFishing
         private void ClearAutoRecast()
         {
             _autoRecastRod = null;
+            _hudText = null;
             _autoRecastStopPending = false;
             _autoRecastDispatched = false;
+            _recastReadyTicks = 0;
             _autoRecastForcePower = false;
             _autoAdvanceCatchAttempts = 0;
             _autoAdvanceCatchCooldownTicks = 0;
-            // Preserve the edge tracker so cleanup during a cast can't re-arm without a new manual use.
+            // Keep _chargingRod so cancellation during charging lasts for the whole cast.
         }
 
         private void ApplyTreasureState(FishingRod rod, BobberBar bar)
         {
             var hadTreasureBeforeMod = bar.treasure;
-            if (_config.TreasureAlwaysBeFound)
+            if (Config.TreasureAlwaysBeFound)
             {
                 bar.treasure = true;
             }
 
-            if (_config.AlwaysGoldenTreasure && bar.treasure)
+            if (Config.AlwaysGoldenTreasure && bar.treasure)
             {
                 bar.goldenTreasure = true;
             }
@@ -1188,29 +1219,26 @@ namespace EideeEasyFishing
             rod.goldenTreasure = bar.goldenTreasure;
         }
 
-        private int GetDesiredFishCaughtCount(FishingRod rod, BobberBar bar, bool allowLuckyDoubleFish)
+        private int GetDesiredFishCaughtCount(FishingRod rod, BobberBar bar, bool skip)
         {
-            if (rod.bossFish || (bar != null && bar.bossFish))
+            if (rod.bossFish || bar.bossFish)
             {
                 return 1;
             }
 
             // In 1.6, Challenge Bait can override the usual double-fish result with its remaining fish count.
-            if (bar != null && bar.challengeBaitFishes > 0)
+            if (bar.challengeBaitFishes > 0)
             {
                 return bar.challengeBaitFishes;
             }
 
-            if (_config.CaughtDoubleFishOnAnyBait || rod.GetBait()?.QualifiedItemId == WildBaitQualifiedItemId)
-            {
-                if (_config.AlwaysCaughtDoubleFish ||
-                    allowLuckyDoubleFish && Game1.random.NextDouble() < (0.25 + (Game1.player.DailyLuck / 2.0)))
-                {
-                    return 2;
-                }
-            }
+            var wild = rod.GetBait()?.QualifiedItemId == WildBaitQualifiedItemId;
+            if (!wild && !Config.CaughtDoubleFishOnAnyBait) return 1;
+            if (Config.AlwaysCaughtDoubleFish) return 2;
 
-            return 1;
+            // During a played minigame vanilla rolls Wild Bait at the end of fade-out.
+            if (wild && !skip) return 1;
+            return Game1.random.NextDouble() < 0.25 + Game1.player.DailyLuck / 2.0 ? 2 : 1;
         }
 
         private bool ShouldForceGoldenTreasure()
@@ -1223,28 +1251,18 @@ namespace EideeEasyFishing
             return Game1.random.NextDouble() < 0.25 + Game1.player.team.AverageDailyLuck();
         }
 
-        private void UpdateSwapState()
+        private void UpdateSwapState(FishingRod rod)
         {
-            if (_swappedRod != null)
+            // hit is set after getFish, while the hit animation is still playing. Restore
+            // before the game reads Magnet, Treasure Hunter and the other tackle for the bar.
+            if (_swappedRod != null && (_swappedRod != rod || !_swappedRod.isFishing || _swappedRod.hit ||
+                Context.IsMultiplayer || (_baitSwapped && !Config.AlwaysMagicBait) ||
+                (_swappedTackleSlot >= 0 && !Config.AlwaysCuriosityLure)))
             {
-                var localPlayer = Game1.player;
-                var stillCurrent = localPlayer != null && localPlayer.IsLocalPlayer &&
-                                   localPlayer.CurrentTool == _swappedRod;
-                // Do NOT restore on isNibbling: in 1.6.15 FishingRod.DoFunction calls getFish only
-                // after the player hits, which happens several ticks after isNibbling becomes true.
-                // Restoring here would remove the synthetic before getFish reads it.
-                if (!stillCurrent || !_swappedRod.isFishing)
-                {
-                    RestoreSwap();
-                }
+                RestoreSwap();
             }
 
-            if (Game1.player is not { IsLocalPlayer: true } player) return;
-            if (player.CurrentTool is not FishingRod rod) return;
-            if (!rod.isFishing || rod.isNibbling || rod.isReeling || rod.pullingOutOfWater || rod.hit) return;
-
-            // Don't touch a different rod while we still hold a swap on the previous one.
-            if (_swappedRod != null && _swappedRod != rod) return;
+            if (rod == null || !rod.isFishing || rod.isReeling || rod.pullingOutOfWater || rod.hit) return;
 
             TrySwapBait(rod);
             TrySwapTackle(rod);
@@ -1252,7 +1270,7 @@ namespace EideeEasyFishing
 
         private void TrySwapBait(FishingRod rod)
         {
-            if (!_config.AlwaysMagicBait) return;
+            if (!Config.AlwaysMagicBait || _baitSwapped) return;
             // FishingRod.attachments is a NetObjectArray; mutating it in multiplayer can propagate
             // the synthetic to the host and persist on disconnect/remote save. Disable the swap
             // outside single-player until a host-coordinated restore protocol is in place.
@@ -1276,7 +1294,7 @@ namespace EideeEasyFishing
 
         private void TrySwapTackle(FishingRod rod)
         {
-            if (!_config.AlwaysCuriosityLure) return;
+            if (!Config.AlwaysCuriosityLure) return;
             // See TrySwapBait: disable the tackle swap in multiplayer for the same net-field reason.
             if (Context.IsMultiplayer) return;
             if (!rod.CanUseTackle()) return;
@@ -1313,14 +1331,10 @@ namespace EideeEasyFishing
             _swappedRod = rod;
         }
 
-        private void RestoreSwap()
+        internal void RestoreSwap()
         {
             var rod = _swappedRod;
-            if (rod == null)
-            {
-                ClearSwapState();
-                return;
-            }
+            if (rod == null) return;
 
             if (_baitSwapped && rod.attachments.Count > 0)
             {
@@ -1344,96 +1358,27 @@ namespace EideeEasyFishing
             _originalTackle = null;
         }
 
-        private void OnSaving(object sender, SavingEventArgs e) => RestoreSwap();
-        private void OnDayEnding(object sender, DayEndingEventArgs e)
+        internal void CancelAutoRecast()
         {
-            RestoreSwap();
+            if (_autoRecastRod == null) return;
             ClearAutoRecast();
+            ShowAutoRecastNotice(I18n.Message_AutoRecast_Stopped_Manual());
+        }
+
+        internal void Disable()
+        {
+            if (_swappedRod != null) RestoreSwap();
+            if (_autoRecastRod != null) ClearAutoRecast();
+            if (_bubbleAssistRod != null) ClearBubbleCastAssist();
+            _minigame = null;
+        }
+
+        internal void Reset()
+        {
+            Disable();
             ResetBubbleCastAssist();
-        }
-
-        private void OnWarped(object sender, WarpedEventArgs e)
-        {
-            if (e.IsLocalPlayer)
-            {
-                RestoreSwap();
-                ClearAutoRecast();
-                ResetBubbleCastAssist();
-            }
-        }
-
-        private void OnReturnedToTitle(object sender, ReturnedToTitleEventArgs e)
-        {
-            // The rod object is no longer attached to a live save; drop references without writing.
-            ClearSwapState();
-            ClearAutoRecast();
-            ResetBubbleCastAssist();
-        }
-
-        private void OnButtonPressed(object sender, ButtonPressedEventArgs args)
-        {
-            if (!Context.IsWorldReady) return;
-
-            if (args.Button == _keys.ReloadConfig)
-            {
-                _config = Helper.ReadConfig<ModConfig>();
-                _keys = _config.Controls.ParseControls();
-                Game1.addHUDMessage(new HUDMessage(I18n.Message_Config_Reload(), HUDMessage.error_type)
-                {
-                    noIcon = true,
-                    timeLeft = HUDMessage.defaultTime
-                });
-            }
-            else if (args.Button == _keys.ToggleMod)
-            {
-                _config.Enabled = !_config.Enabled;
-                Helper.WriteConfig(_config);
-
-                // Disabling mid-cast must not leave a synthetic bait/tackle in the net-synced rod.
-                if (!_config.Enabled)
-                {
-                    RestoreSwap();
-                    ClearAutoRecast();
-                }
-
-                var text = _config.Enabled ? I18n.Message_Mod_Enabled() : I18n.Message_Mod_Disabled();
-                Game1.addHUDMessage(new HUDMessage(text, HUDMessage.error_type)
-                {
-                    noIcon = true,
-                    timeLeft = HUDMessage.defaultTime
-                });
-            }
-            else if (args.Button != SButton.None && args.Button == GetStopAutoRecastButton())
-            {
-                if (_autoRecastRod == null) return;
-
-                ClearAutoRecast();
-                ShowAutoRecastNotice(I18n.Message_AutoRecast_Stopped_Manual());
-            }
-
-            if (_autoRecastRod != null && IsAutoRecastCancelInput(args.Button))
-            {
-                ClearAutoRecast();
-                ShowAutoRecastNotice(I18n.Message_AutoRecast_Stopped_Manual());
-            }
-        }
-
-        private static bool IsAutoRecastCancelInput(SButton button)
-        {
-            if (button is SButton.ControllerStart or SButton.ControllerB or
-                SButton.DPadUp or SButton.DPadDown or
-                SButton.DPadLeft or SButton.DPadRight)
-            {
-                return true;
-            }
-
-            if (!button.TryGetKeyboard(out var key)) return false;
-
-            return Game1.options.doesInputListContain(Game1.options.menuButton, key) ||
-                   Game1.options.doesInputListContain(Game1.options.moveUpButton, key) ||
-                   Game1.options.doesInputListContain(Game1.options.moveDownButton, key) ||
-                   Game1.options.doesInputListContain(Game1.options.moveLeftButton, key) ||
-                   Game1.options.doesInputListContain(Game1.options.moveRightButton, key);
+            _autoCollectDeferredMenu = null;
+            _chargingRod = null;
         }
     }
 }

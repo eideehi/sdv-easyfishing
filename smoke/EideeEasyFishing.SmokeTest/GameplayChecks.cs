@@ -424,7 +424,7 @@ namespace EideeEasyFishing.SmokeTest
         private static bool TryRequireLoop(CheckContext context, out ModAccess mod)
         {
             mod = context.Mod(out string error);
-            if (mod == null || !mod.TryGetField(AutoRecastRodField, out _, out error) || CastMonitor.InstallError != null)
+            if (mod == null || !mod.TryGetAutoRecastRod(out _, out error) || CastMonitor.InstallError != null)
             {
                 context.Fail(error ?? CastMonitor.InstallError);
                 return false;
@@ -562,7 +562,7 @@ namespace EideeEasyFishing.SmokeTest
         /// <summary>FAILs unless the loop's rod reference is the rod in the player's hands right now.</summary>
         private static bool RequireLoopOnRod(CheckContext context, ModAccess mod, string stimulus)
         {
-            mod.TryGetField(AutoRecastRodField, out object rod, out _);
+            mod.TryGetAutoRecastRod(out object rod, out _);
             if (rod != null && ReferenceEquals(rod, Spots.CurrentRod)) return true;
             context.Fail($"the loop was not armed on the current rod right before {stimulus} ({AutoRecastRodField}={(rod == null ? "null" : "another rod")}, castAttempts={CastMonitor.All.Count})");
             return false;
@@ -570,7 +570,7 @@ namespace EideeEasyFishing.SmokeTest
 
         private static bool LoopArmed(ModAccess mod)
         {
-            return mod.TryGetField(AutoRecastRodField, out object rod, out _) && rod != null;
+            return mod.TryGetAutoRecastRod(out object rod, out _) && rod != null;
         }
 
         private static string DescribeLoop(ModAccess mod)

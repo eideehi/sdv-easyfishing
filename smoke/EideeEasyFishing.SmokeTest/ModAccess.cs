@@ -62,6 +62,16 @@ namespace EideeEasyFishing.SmokeTest
             return new ModAccess(mod);
         }
 
+        /// <summary>Read the current screen's rod, or the field used before split-screen isolation.</summary>
+        public bool TryGetAutoRecastRod(out object rod, out string error)
+        {
+            var property = _mod.GetType().GetProperty("AutoRecastRod", InstanceMembers);
+            if (property == null) return TryGetField("_autoRecastRod", out rod, out error);
+            rod = property.GetValue(_mod);
+            error = null;
+            return true;
+        }
+
         /// <summary>Reads a field of the mod's entry class.</summary>
         public bool TryGetField(string name, out object value, out string error)
         {
