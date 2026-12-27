@@ -1,6 +1,10 @@
 # Eidee Easy Fishing
 Customizable Mod for easy fishing.
 
+Watch the [Eidee Easy Fishing demo on YouTube](https://youtu.be/A5y5E_gzKJo) to see how to turn on the options, get a bite as soon as the bobber lands, make the fish follow your bar, and skip the minigame. English and Japanese captions are available.
+
+[![Watch the Eidee Easy Fishing demo on YouTube — a farmer holding up a lionfish on a pier](docs/images/readme/demo-thumbnail.png)](https://youtu.be/A5y5E_gzKJo)
+
 ## Outline:
 This mod makes fishing easier. Every feature can be customized from the configuration: skip the minigame, make the minigame easier, always find treasure, always catch double fish, and more.
 
