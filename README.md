@@ -2,7 +2,7 @@
 Customizable Mod for easy fishing.
 
 ## Outline:
-This Mod was created to make fishing easier. You can customize from your configuration, such as skipping minigame, minigame make easier, always found a Treasure, always double fishing.
+This mod makes fishing easier. Every feature can be customized from the configuration: skip the minigame, make the minigame easier, always find treasure, always catch double fish, and more.
 
 ## Config:
 During the game, you can reload the configuration by pressing the F5 key, and turn the entire mod on or off by pressing the F6 key. It is possible to change the keys from the config.
@@ -10,36 +10,36 @@ Starting with version 1.1.1, you can now edit the configuration in the "[Generic
 
 ![Easy Fishing options in Generic Mod Config Menu](docs/images/config-menu.jpg)
 
-| Property                         | Description                                                                                                                     |
-| ------------------------------   | ---------------------------------------------------------------------------------------------------------------------           |
-| Bite Faster                      | Waiting for fish to bite the bait is no longer necessary.                                                                       |
-| Hit Automatically                | Clicking the mouse to start the minigame is not required. If "Skip Minigame" is enabled, the fish will be caught automatically. |
-| Treasure Always Be Found         | Discovering treasure is guaranteed on every attempt, even with "Skip Minigame" enabled.                                         |
-| Always Golden Treasure           | Whenever treasure appears, whether naturally or forced, it will always be a golden treasure chest.                              |
-| Always Caught Double Fish        | Using Wild Bait always results in catching two fish.                                                                            |
-| Caught Double Fish On Any Bait   | The chance to catch two fish is present with any bait used, and can be combined with "Always Caught Double Fish".               |
-| Fish Appear Regardless of Season | Lets you catch fish that would normally be unavailable due to season or location, just like Magic Bait.                         |
-| Higher Chance for Rare Fish      | Makes harder-to-find fish more likely to bite, just like a Curiosity Lure.                                                      |
-| Always Max Cast Power            | Casting power is always at its maximum.                                                                                         |
-| Cast At Fishing Bubbles          | Steers your cast onto the bubble spot when a normal cast could have reached it. Disabled by default.                             |
-| Widen Bubble Cast Assist         | Widens that steering to any bubble in the quarter you face. Requires *Cast At Fishing Bubbles*. Disabled by default.             |
-| Show Fishing Bubble Marker       | Draws a frame on the bubble spot showing whether a cast would be steered onto it. Disabled by default.                           |
-| Auto Recast                      | After you cast manually, advances each catch display and casts again. Always cancel with a menu or movement control. Disabled by default. |
-| Stop Auto Recast At Time         | Sets the safe-stop time for Auto Recast. Disabled by default.                                                                   |
-| Auto Collect Fishing Treasure    | Moves fishing treasure and catch-menu items into your inventory automatically. Disabled by default.                             |
-| Skip Minigame                    | The minigame is skipped, and fish are caught automatically, always achieving a perfect catch.                                   |
-| Fish Easy Caught                 | In the minigame, the fish icon automatically chases the bar.                                                                    |
-| Treasure Easy Caught             | In the minigame, the treasure icon automatically chases the bar.                                                                |
-| Always Reveal Fish Type          | Shows which fish you are catching during the minigame, even without a Sonar Bobber equipped.                                    |
-| Always Max Fish Quality          | Forces every caught fish to Iridium quality, ignoring Quality Bobber count, rod tier, and perfect-catch requirements.           |
-| Always Max Fish Size             | Forces every caught fish to its maximum recorded length, ignoring rod tier and the per-frame size penalty during the minigame.  |
-| Fish Movement Speed Multiplier   | This is a multiplier for the fish's movement speed in the minigame.                                                             |
-| Progress Bar Decrease Multiplier | This modifies how quickly the capture progress bar decreases in the minigame.                                                   |
-| Progress Bar Increase Multiplier | This modifies how quickly the capture progress bar increases in the minigame.                                                   |
-| Treasure Catch Speed Multiplier  | This is a multiplier for the speed at which treasure is caught in the minigame.                                                 |
-| Reload Config                    | This sets the key for reloading the configuration.                                                                              |
-| Toggle Mod                       | This sets the key for turning the entire mod on or off at runtime, without opening the config menu.                             |
-| Stop Auto Recast                 | Sets the key for stopping Auto Recast. Available only in config.json and disabled (`None`) by default.                          |
+| Property                         | Description                                                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bite Faster                      | Fish bite as soon as your bobber lands, with no waiting time.                                                                                      |
+| Hit Automatically                | Starts the minigame automatically when a fish bites, with no click needed. If "Skip Minigame" is enabled, the fish is caught outright.             |
+| Always Find Treasure             | Treasure appears on every catch, even with "Skip Minigame" enabled.                                                                                |
+| Always Golden Treasure           | Whenever treasure appears, whether naturally or forced, it is always a golden treasure chest.                                                      |
+| Always Catch Double Fish         | Using Wild Bait always results in catching two fish.                                                                                               |
+| Catch Double Fish With Any Bait  | Gives the double-fish chance with any bait, not just Wild Bait. Can be combined with "Always Catch Double Fish".                                   |
+| Fish Appear Regardless of Season | Lets you catch fish that would normally be unavailable due to season or location, just like Magic Bait.                                            |
+| Higher Chance for Rare Fish      | Makes harder-to-find fish more likely to bite, just like a Curiosity Lure.                                                                         |
+| Always Max Cast Power            | Casting power is always at its maximum.                                                                                                            |
+| Cast At Fishing Bubbles          | Steers your cast onto the bubble spot when a normal cast could have reached it. Disabled by default.                                               |
+| Widen Bubble Cast Assist         | Widens that steering to any bubble in the quarter you face. Requires *Cast At Fishing Bubbles*. Disabled by default.                               |
+| Show Fishing Bubble Marker       | Draws a frame on the bubble spot showing whether a cast would be steered onto it. Disabled by default.                                             |
+| Auto Recast                      | After you cast manually, advances each catch display and casts again. Can always be canceled with a menu or movement control. Disabled by default. |
+| Stop Auto Recast At Time         | Sets the safe-stop time for Auto Recast. Disabled by default.                                                                                      |
+| Auto Collect Fishing Treasure    | Moves fishing treasure and catch-menu items into your inventory automatically. Disabled by default.                                                |
+| Skip Minigame                    | Skips the minigame and catches the fish outright, always counting as a perfect catch.                                                              |
+| Catch Fish Easily                | In the minigame, the fish icon automatically chases the bar.                                                                                       |
+| Catch Treasure Easily            | In the minigame, the treasure icon automatically chases the bar.                                                                                   |
+| Always Reveal Fish Type          | Shows which fish you are catching during the minigame, even without a Sonar Bobber equipped.                                                       |
+| Always Max Fish Quality          | Forces every caught fish to Iridium quality, ignoring Quality Bobber count, rod tier, and perfect-catch requirements.                              |
+| Always Max Fish Size             | Forces every caught fish to its maximum recorded length, ignoring rod tier and the per-frame size penalty during the minigame.                     |
+| Fish Movement Speed Multiplier   | Multiplier for the fish's movement speed in the minigame.                                                                                          |
+| Progress Bar Decrease Multiplier | Multiplier for how quickly the capture progress bar decreases in the minigame.                                                                     |
+| Progress Bar Increase Multiplier | Multiplier for how quickly the capture progress bar increases in the minigame.                                                                     |
+| Treasure Catch Speed Multiplier  | Multiplier for how quickly treasure is caught in the minigame.                                                                                     |
+| Reload Config                    | This sets the key for reloading the configuration.                                                                                                 |
+| Toggle Mod                       | This sets the key for turning the entire mod on or off at runtime, without opening the config menu.                                                |
+| Stop Auto Recast                 | Sets the key for stopping Auto Recast. Available only in config.json and disabled (`None`) by default.                                             |
 
 ## Stardew Valley 1.6 Notes:
 Easy Fishing now covers the catch-side mechanics introduced in 1.6:
@@ -47,7 +47,7 @@ Easy Fishing now covers the catch-side mechanics introduced in 1.6:
 - **Challenge Bait** — Skip Minigame catches the remaining `challengeBaitFishes` count instead of a single fish, matching how the bait counts down on escapes.
 - **Deluxe Bait** — The +12 px bar growth applied by the constructor is read back at catch time, so the mod's bar-position math stays correct.
 - **Sonar Bobber** — The fish identity panel is honored as-equipped; *Always Reveal Fish Type* injects it without consuming a tackle slot.
-- **Mastery (Fishing) golden treasure** — Post-added treasure (from *Treasure Always Be Found*) inherits the Mastery(1) golden roll (`< 0.25 + AverageDailyLuck`) so vanilla rolls are not changed.
+- **Mastery (Fishing) golden treasure** — Post-added treasure (from *Always Find Treasure*) inherits the Mastery(1) golden roll (`< 0.25 + AverageDailyLuck`) so vanilla rolls are not changed.
 - **Statue of Blessings (Blessing of Waters)** — Compatible: the mod's progress-bar multipliers stack on top of the game's reduced penalty modifier without replacing it.
 - **Fish Frenzy** — Bite Faster zeros the bite timer, which already short-circuits the frenzy-time halving; the mod does not target frenzy spawns.
 - **Beginner's Rod** — Skip Minigame inherits the rod's quality/size floors unless *Always Max Fish Quality* / *Always Max Fish Size* are enabled, in which case the override wins.
