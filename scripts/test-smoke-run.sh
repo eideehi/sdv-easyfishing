@@ -328,7 +328,7 @@ make_fixture() {
         "$stub_state"/procs/* "$stub_state"/ctime/* "$stub_state"/linux/* \
         "$stub_state"/*.log "$stub_state/tasklist-fail" "$stub_state/kill-fail"
     mkdir -p -- "$game/Mods/EideeEasyFishing/i18n" "$game/Mods/OtherMod" \
-        "$game/Mods-smoke/EideeEasyFishing" "$game/Mods-smoke/EefSmokeProbe" \
+        "$game/Mods-smoke/EideeEasyFishing" "$game/Mods-smoke/EideeEasyFishing.SmokeTest" \
         "$data/Saves/Farm_1" "$data/ErrorLogs" "$runs"
     printf 'exe\n' >"$game/StardewModdingAPI.exe"
     printf 'installed dll\n' >"$game/Mods/EideeEasyFishing/EideeEasyFishing.dll"
@@ -338,7 +338,7 @@ make_fixture() {
     printf '{"CheckForUpdates":false,"ListenForConsoleInput":false}\n' >"$game/Mods-smoke/SMAPI-config.json"
     printf 'old\n' >"$game/Mods-smoke/EideeEasyFishing/EideeEasyFishing.dll"
     printf '{"Old":true}\n' >"$game/Mods-smoke/EideeEasyFishing/config.json"
-    printf 'probe\n' >"$game/Mods-smoke/EefSmokeProbe/EefSmokeProbe.dll"
+    printf 'old\n' >"$game/Mods-smoke/EideeEasyFishing.SmokeTest/old-build.dll"
     printf '<Farmer>abc</Farmer>\n' >"$data/Saves/Farm_1/Farm_1"
     printf '<SaveGameInfo/>\n' >"$data/Saves/Farm_1/SaveGameInfo"
     printf 'cloud\n' >"$data/Saves/steam_autocloud.vdf"
@@ -790,7 +790,7 @@ elif [[ -w "$rd/backup" ]]; then
     echo "note: permissions are not enforced here; skipped"
     ok
 elif [[ "$last_rc" == 2 ]] && out_has "refused: the backup into" && [[ ! -e "$(journal_file)" ]] &&
-    [[ -d "$game/Mods-smoke/EefSmokeProbe" ]] && ! out_has "Restoring" && ! out_has "Launching" &&
+    [[ -f "$game/Mods-smoke/EideeEasyFishing.SmokeTest/old-build.dll" ]] && ! out_has "Restoring" && ! out_has "Launching" &&
     [[ ! -s "$stub_state/powershell.log" ]] && same_as_orig startup_preferences; then
     ok
 else bad "rc=$last_rc"; fi
@@ -957,6 +957,7 @@ if [[ "$last_rc" == 0 ]] && out_has "Safety comparison: OK" && out_has "Launched
     cmp -s "$tmp_root/session-config.json" "$game/Mods-smoke/EideeEasyFishing/config.json" &&
     [[ -f "$game/Mods-smoke/EideeEasyFishing/manifest.json" && -d "$game/Mods-smoke/EideeEasyFishing/i18n" ]] &&
     [[ -f "$game/Mods-smoke/EideeEasyFishing.SmokeTest/manifest.json" ]] &&
+    [[ ! -e "$game/Mods-smoke/EideeEasyFishing.SmokeTest/old-build.dll" ]] &&
     same_as_orig startup_preferences && same_as_orig ErrorLogs/SMAPI-latest.txt && same_as_orig ErrorLogs/game-log.txt &&
     grep -q 'fake log' "$rd/errorlogs/SMAPI-latest.txt" && [[ -f "$rd/out/summary.json" && -f "$rd/result.txt" ]] &&
     grep -q '^exit_code=0$' "$rd/result.txt" && [[ ! -e "$(journal_file)" ]] &&

@@ -59,7 +59,7 @@
 # (PID and creation time), waits (startup cap, then the deadline), kills only
 # that process on a timeout, collects the results, restores the files and
 # compares everything with the snapshots. Results go to smoke/runs/<run-id>/;
-# the five newest run directories are kept.
+# the runs of the five newest invocations are kept.
 #
 # Exit status (the highest of all sessions):
 #   0  every selected check passed or was skipped, and the safety comparison

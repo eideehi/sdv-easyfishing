@@ -14,9 +14,8 @@ SMS_SETTINGS_FILES=(startup_preferences default_options)
 # SMAPI settings for the isolated mods folder: no update checks, no console input loop.
 SMS_MODS_SMOKE_CONFIG='{"CheckForUpdates":false,"ListenForConsoleInput":false}'
 
-# The entries Mods-smoke may hold. EefSmokeProbe is the earlier probe mod; it is
-# accepted only so that the next install can remove it.
-SMS_MODS_SMOKE_ALLOWED=("f SMAPI-config.json" "d EideeEasyFishing" "d EideeEasyFishing.SmokeTest" "d EefSmokeProbe")
+# The entries Mods-smoke may hold.
+SMS_MODS_SMOKE_ALLOWED=("f SMAPI-config.json" "d EideeEasyFishing" "d EideeEasyFishing.SmokeTest")
 
 # How long sms_kill_owned waits for the killed process to disappear.
 SMS_KILL_WAIT_SEC=30
@@ -740,7 +739,7 @@ sms_install() {
     problem="$(sms_validate_mods_smoke "$game_dir")" || { echo "$problem" >&2; return 1; }
     mkdir -p -- "$ms" || return 1
     printf '%s\n' "$SMS_MODS_SMOKE_CONFIG" >"$ms/SMAPI-config.json" || return 1
-    rm -rf -- "$ms/EideeEasyFishing" "$ms/EideeEasyFishing.SmokeTest" "$ms/EefSmokeProbe" || return 1
+    rm -rf -- "$ms/EideeEasyFishing" "$ms/EideeEasyFishing.SmokeTest" || return 1
 
     mkdir -- "$ms/EideeEasyFishing" || return 1
     cp -- "$mod_build/EideeEasyFishing.dll" "$ms/EideeEasyFishing/" || return 1
