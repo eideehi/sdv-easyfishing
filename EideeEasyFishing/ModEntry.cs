@@ -317,7 +317,9 @@ namespace EideeEasyFishing
         {
             if (button is SButton.ControllerStart or SButton.ControllerB or
                 SButton.DPadUp or SButton.DPadDown or
-                SButton.DPadLeft or SButton.DPadRight)
+                SButton.DPadLeft or SButton.DPadRight or
+                SButton.LeftThumbstickUp or SButton.LeftThumbstickDown or
+                SButton.LeftThumbstickLeft or SButton.LeftThumbstickRight)
             {
                 return true;
             }

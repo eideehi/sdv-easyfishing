@@ -400,34 +400,40 @@ namespace EideeEasyFishing.SmokeTest
             Report(context, problems, $"key={move} pressedInFlight={pressed} armedAtPress={armedAtPress} cast: {cast.Describe()} {DescribeLoop(mod)}");
         }
 
-        /// <summary>A movement key pressed after the cast has landed cancels the armed loop with the manual-stop notice.</summary>
+        /// <summary>
+        /// A movement key pressed after the cast has landed cancels the armed loop with the
+        /// manual-stop notice, and so does the left stick of a controller on the next cast.
+        /// </summary>
         public static IEnumerable<object> LandedMovementCancelsLoop(CheckContext context)
         {
             if (!TryRequireLoop(context, out ModAccess mod)) yield break;
             if (!PrepareLoopCast(context, mod, out SButton move)) yield break;
-            var cast = new LandedCast();
-            foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
-            for (int tick = 0; tick < 2; tick++) yield return null;
-            if (!cast.Ok || !LoopArmed(mod))
-            {
-                context.Fail($"positive control failed: no landed cast with an armed loop ({cast.Detail}) {DescribeLoop(mod)}");
-                yield break;
-            }
-
             string notice = Notice(mod, ManualNoticeKey);
-            Hud.Remove(notice);
-            if (!RequireLoopOnRod(context, mod, $"pressing {move}")) yield break;
-            if (!ModButtonPress.TryRaise(context.Helper, move, out string pressError))
-            {
-                context.Fail(pressError);
-                yield break;
-            }
-            var wait = new WaitResult();
-            foreach (object step in Wait.Until(() => !LoopArmed(mod), ClearTimeoutMs, wait)) yield return step;
             var problems = new List<string>();
-            if (!wait.Met) problems.Add($"pressing {move} after the landing did not cancel the loop");
-            if (!Hud.Has(notice)) problems.Add($"the manual-stop notice \"{notice}\" is not shown");
-            Report(context, problems, $"key={move} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
+            foreach (SButton button in new[] { move, SButton.LeftThumbstickRight })
+            {
+                var cast = new LandedCast();
+                foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
+                for (int tick = 0; tick < 2; tick++) yield return null;
+                if (!cast.Ok || !LoopArmed(mod))
+                {
+                    context.Fail($"positive control failed: no landed cast with an armed loop before {button} ({cast.Detail}) {DescribeLoop(mod)}");
+                    yield break;
+                }
+
+                Hud.Remove(notice);
+                if (!RequireLoopOnRod(context, mod, $"pressing {button}")) yield break;
+                if (!ModButtonPress.TryRaise(context.Helper, button, out string pressError))
+                {
+                    context.Fail(pressError);
+                    yield break;
+                }
+                var wait = new WaitResult();
+                foreach (object step in Wait.Until(() => !LoopArmed(mod), ClearTimeoutMs, wait)) yield return step;
+                if (!wait.Met) problems.Add($"pressing {button} after the landing did not cancel the loop");
+                if (!Hud.Has(notice)) problems.Add($"the manual-stop notice \"{notice}\" is not shown after {button}");
+            }
+            Report(context, problems, $"keys={move},{SButton.LeftThumbstickRight} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
         }
 
         /// <summary>
