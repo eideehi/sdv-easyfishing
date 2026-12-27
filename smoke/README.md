@@ -21,7 +21,7 @@ scripts/smoke-run.sh --session harness,world-recast,gameplay,fair,ice --profile 
 scripts/smoke-run.sh --mod-checkout /path/to/checkout --session harness,world-recast,fair,ice
 
 # Regression checks for the main branch, including mid-charge disable and in-flight cancellation.
-scripts/smoke-run.sh --session harness,regression,stop,played_catch_counts,toggle_during_charge,first_flight_movement_cancels_loop,landed_movement_cancels_loop --lang ja --profile main
+scripts/smoke-run.sh --session harness,regression,stop,played_catch_counts,full_inventory_keeps_every_fish,toggle_during_charge,first_flight_movement_cancels_loop,landed_movement_cancels_loop --lang ja --profile main
 
 # Two local players in the same game. No controller or second game installation needed.
 scripts/smoke-run.sh --session multiplayer --lang ja --profile main
@@ -52,7 +52,7 @@ Inspect `out/summary.json` for the per-player results, `out/split_screen_fishing
 
 ### Expected outcomes per build
 
-`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for the current `main` checkout. The checks `played_catch_counts`, `toggle_during_charge` and `first_flight_movement_cancels_loop` cover fixes since v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
+`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for the current `main` checkout. The checks `played_catch_counts`, `full_inventory_keeps_every_fish`, `toggle_during_charge` and `first_flight_movement_cancels_loop` cover fixes since v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
 
 ### Self-tests and controls
 
@@ -99,6 +99,7 @@ With `control_auto_recast_off`, automatic recasting stays off in that launch. `w
 | `movement_stops_recast` | `gameplay`, `stop` | From an armed loop, simulated movement input walks the player east along the pier between two casts. The loop stops with the build's no-water notice and no further cast starts. |
 | `toggle_during_charge` | by id only | Disable the mod during a forced full charge and verify a partial cast with the same rod while the mod is off. |
 | `played_catch_counts` | by id only | With Magic Bait and Curiosity Lure enabled and the tackle slot occupied, the played minigame retains the Cork Bobber and yields three fish for Challenge Bait and two for ordinary bait with forced doubles. Check the count at pull and hold-up, the original attachments and one bait consumed per cast. |
+| `full_inventory_keeps_every_fish` | by id only | Two and three fish are caught together with treasure while the inventory has no room, or room for only one. Every fish ends up in the inventory or in the treasure menu, also with automatic collection and when the mod is turned off while the chest opens. |
 | `first_flight_movement_cancels_loop` | by id only | A movement key pressed while the first cast is in the air stops the loop with the manual-stop notice. |
 | `landed_movement_cancels_loop` | `gameplay`, `cancel` | A movement key pressed after the cast has landed disarms the loop with the manual-stop notice. |
 | `treasure_auto_collected` | `gameplay`, `regression` | With treasure guaranteed through the mod's option, putting the caught fish away opens the treasure, and its items reach the inventory with no menu left open. Junk catches, which skip the minigame where treasure is decided, are put away and the cast repeated. |

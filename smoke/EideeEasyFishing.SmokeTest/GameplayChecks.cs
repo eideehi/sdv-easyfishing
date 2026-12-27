@@ -39,6 +39,13 @@ namespace EideeEasyFishing.SmokeTest
         public CastRecord Manual { get; set; }
     }
 
+    /// <summary>A minigame catch with treasure, still held up and not yet put away.</summary>
+    internal sealed class HeldCatch
+    {
+        public FishingRod Rod { get; set; }
+        public string Problem { get; set; }
+    }
+
     /// <summary>
     /// Normal-fishing gameplay checks: the recast loop, its stop conditions, cancel inputs,
     /// and the treasure and toggle-key regressions.
@@ -451,35 +458,16 @@ namespace EideeEasyFishing.SmokeTest
                 ("TreasureAlwaysBeFound", true), ("AutoCollectFishingTreasure", true)
             })) yield break;
 
-            // A junk catch skips the minigame, where the treasure is decided, so it is put away
-            // and the cast repeated.
-            var wait = new WaitResult();
-            var cast = new LandedCast();
-            FishingRod rod = null;
-            var junk = new List<string>();
-            for (int attempt = 1; attempt <= MaxCatchAttempts; attempt++)
+            var held = new HeldCatch();
+            foreach (object step in HoldTreasureCatch(context, held)) yield return step;
+            if (held.Problem != null)
             {
-                cast = new LandedCast();
-                foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
-                if (!cast.Ok) break;
-                foreach (object step in Wait.Until(() => cast.Record.Caught && Spots.CurrentRod is { fishCaught: true }, CatchTimeoutMs, wait)) yield return step;
-                rod = Spots.CurrentRod;
-                if (!wait.Met || rod == null || !rod.lastCatchWasJunk) break;
-                junk.Add(rod.whichFish?.QualifiedItemId);
-                rod.doneHoldingFish(Game1.player);
-                foreach (object step in Wait.Until(() => !rod.inUse() && !rod.fishCaught && Game1.activeClickableMenu == null && Context.IsPlayerFree, PutAwayTimeoutMs, wait)) yield return step;
-            }
-            if (!cast.Ok || !wait.Met || rod == null || rod.lastCatchWasJunk)
-            {
-                context.Fail($"positive control failed: no minigame catch to hold ({cast.Detail}) {cast.Record?.Describe()} junk catches=[{string.Join(",", junk)}]");
-                yield break;
-            }
-            if (!rod.treasureCaught)
-            {
-                context.Fail($"the treasure fixture did not apply: the catch has no treasure ({CastMonitor.LastPull?.Describe() ?? "no pull recorded"})");
+                context.Fail(held.Problem);
                 yield break;
             }
 
+            FishingRod rod = held.Rod;
+            var wait = new WaitResult();
             int fish = rod.numberOfFishCaught;
             int before = Spots.InventoryItemCount();
             // The click that puts the held fish away and opens the treasure.
@@ -489,6 +477,83 @@ namespace EideeEasyFishing.SmokeTest
             string state = $"items before={before} after={after} fish={fish} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"} showingTreasure={rod.showingTreasure} {CastMonitor.LastPull?.Describe()}";
             if (wait.Met) context.Pass(state);
             else context.Fail(Text.Join(Game1.activeClickableMenu is ItemGrabMenu ? "the treasure menu stayed open" : "the treasure items did not reach the inventory", state));
+        }
+
+        /// <summary>
+        /// Two or three fish caught together with treasure while the inventory has no room, or room
+        /// for only one of them. Every fish must end up in the inventory or in the treasure menu, even
+        /// when the mod is turned off while the chest opens.
+        /// </summary>
+        public static IEnumerable<object> FullInventoryKeepsEveryFish(CheckContext context)
+        {
+            ModAccess mod = context.Mod(out string error);
+            if (mod == null || CastMonitor.PullInstallError != null)
+            {
+                context.Fail(error ?? CastMonitor.PullInstallError);
+                yield break;
+            }
+            if (!Prepare(context, mod, new (string, object)[]
+            {
+                ("AutoRecast", false), ("BiteFaster", true), ("HitAutomatically", true), ("SkipMinigame", true),
+                ("TreasureAlwaysBeFound", true), ("AlwaysCaughtDoubleFish", true), ("CaughtDoubleFishOnAnyBait", true),
+                ("AlwaysMagicBait", false), ("AlwaysCuriosityLure", false), ("AutoCollectFishingTreasure", false)
+            })) yield break;
+
+            var notes = new List<string>();
+            foreach ((string baitId, int expected, int room, bool collect, bool disable) in new[] { ("(O)685", 2, 0, false, false), ("(O)685", 2, 0, false, true), ("(O)ChallengeBait", 3, 1, false, false), ("(O)ChallengeBait", 3, 0, true, false) })
+            {
+                mod.TrySetConfig("AutoCollectFishingTreasure", collect, context.Cleanup, out _);
+                var rod = ItemRegistry.Create<FishingRod>("(T)IridiumRod");
+                rod.attachments[0] = ItemRegistry.Create<StardewValley.Object>(baitId, MaxCatchAttempts + 1);
+                Game1.player.Items[Game1.player.CurrentToolIndex] = rod;
+                var held = new HeldCatch();
+                foreach (object step in HoldTreasureCatch(context, held)) yield return step;
+                if (held.Problem != null || held.Rod != rod || rod.numberOfFishCaught != expected)
+                {
+                    context.Fail($"positive control failed with {baitId}: {held.Problem ?? $"{rod.numberOfFishCaught} fish held"}");
+                    yield break;
+                }
+
+                // Leave no free slot, and no stack the fish could join beyond the given room.
+                string fishId = rod.whichFish.QualifiedItemId;
+                IList<Item> items = Game1.player.Items;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i] == null || items[i].QualifiedItemId == fishId) items[i] = ItemRegistry.Create("(W)0");
+                }
+                if (room > 0)
+                {
+                    int slot = Enumerable.Range(0, items.Count).First(i => items[i].QualifiedItemId == "(W)0");
+                    items[slot] = ItemRegistry.Create(fishId, 999 - room, rod.fishQuality);
+                }
+                int Fish(IEnumerable<Item> list) => list.Where(item => item?.QualifiedItemId == fishId).Sum(item => item.Stack);
+                int before = Fish(items);
+                rod.doneHoldingFish(Game1.player);
+                if (disable)
+                {
+                    for (int tick = 0; tick < 5; tick++) yield return null;
+                    mod.TrySetConfig("Enabled", false, context.Cleanup, out _);
+                }
+                var wait = new WaitResult();
+                foreach (object step in Wait.Until(() => Game1.activeClickableMenu is ItemGrabMenu { context: FishingRod }, PutAwayTimeoutMs, wait)) yield return step;
+                for (int tick = 0; tick < 5; tick++) yield return null;
+                var menu = Game1.activeClickableMenu as ItemGrabMenu;
+                int packed = Fish(items) - before;
+                int left = menu == null ? 0 : Fish(menu.ItemsToGrabMenu.actualInventory);
+                notes.Add($"{baitId} fish={fishId} room={room} collect={collect} disable={disable} packed={packed} menu={left}");
+                mod.TrySetConfig("Enabled", true, context.Cleanup, out _);
+                Game1.exitActiveMenu();
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i]?.QualifiedItemId == "(W)0" || items[i]?.QualifiedItemId == fishId) items[i] = null;
+                }
+                if (menu == null || packed != room || left != expected - room)
+                {
+                    context.Fail(Text.Join($"expected {room} fish in the inventory and {expected - room} in the menu", string.Join("; ", notes)));
+                    yield break;
+                }
+            }
+            context.Pass(string.Join("; ", notes));
         }
 
         /// <summary>Disabling during a forced charge must leave the same rod usable at partial power.</summary>
@@ -632,6 +697,36 @@ namespace EideeEasyFishing.SmokeTest
                 yield break;
             }
             observation.Ok = true;
+        }
+
+        /// <summary>
+        /// Casts until a minigame catch with treasure is held up. A junk catch skips the minigame,
+        /// where the treasure is decided, so it is put away and the cast repeated.
+        /// </summary>
+        private static IEnumerable<object> HoldTreasureCatch(CheckContext context, HeldCatch result)
+        {
+            var wait = new WaitResult();
+            var cast = new LandedCast();
+            FishingRod rod = null;
+            var junk = new List<string>();
+            for (int attempt = 1; attempt <= MaxCatchAttempts; attempt++)
+            {
+                cast = new LandedCast();
+                foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
+                if (!cast.Ok) break;
+                foreach (object step in Wait.Until(() => cast.Record.Caught && Spots.CurrentRod is { fishCaught: true }, CatchTimeoutMs, wait)) yield return step;
+                rod = Spots.CurrentRod;
+                if (!wait.Met || rod == null || !rod.lastCatchWasJunk) break;
+                junk.Add(rod.whichFish?.QualifiedItemId);
+                rod.doneHoldingFish(Game1.player);
+                foreach (object step in Wait.Until(() => !rod.inUse() && !rod.fishCaught && Game1.activeClickableMenu == null && Context.IsPlayerFree, PutAwayTimeoutMs, wait)) yield return step;
+            }
+            if (!cast.Ok || !wait.Met || rod == null || rod.lastCatchWasJunk)
+                result.Problem = $"positive control failed: no minigame catch to hold ({cast.Detail}) {cast.Record?.Describe()} junk catches=[{string.Join(",", junk)}]";
+            else if (!rod.treasureCaught)
+                result.Problem = $"the treasure fixture did not apply: the catch has no treasure ({CastMonitor.LastPull?.Describe() ?? "no pull recorded"})";
+            else
+                result.Rod = rod;
         }
 
         private static bool TryRequireLoop(CheckContext context, out ModAccess mod)

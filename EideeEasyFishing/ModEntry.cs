@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using GenericModConfigMenu;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -388,6 +389,7 @@ namespace EideeEasyFishing
         private StardewValley.Object _originalTackle;
 
         private ItemGrabMenu _autoCollectDeferredMenu;
+        private int _surplusFish;
 
         private (SButton Button, int Time, string Locale, SpriteFont Font, int Width) _hudKey;
         private string _hudText;
@@ -608,6 +610,8 @@ namespace EideeEasyFishing
             {
                 // Keep observing the cast so re-enabling cannot claim a cast already in progress.
                 Disable();
+                // Finish a catch that began while the mod was on.
+                KeepSurplusFish(rod);
                 if (rod == null || (!rod.inUse() && !rod.castedButBobberStillInAir)) _castOwnedByAutoRecast = false;
                 if (Game1.activeClickableMenu != _autoCollectDeferredMenu) _autoCollectDeferredMenu = null;
                 _prevCastedInAir = rod?.castedButBobberStillInAir ?? false;
@@ -619,6 +623,7 @@ namespace EideeEasyFishing
             // Runs after UpdateAutoRecast so _castOwnedByAutoRecast is already set for a cast the
             // loop dispatched on this same tick.
             UpdateBubbleCastAssist(player, rod);
+            KeepSurplusFish(rod);
             UpdateFishingTreasureAutoCollect();
 
             if (rod != null)
@@ -1136,6 +1141,44 @@ namespace EideeEasyFishing
             });
         }
 
+        // When a catch with treasure does not fit in the inventory, the game adds the fish to the
+        // treasure menu only if exactly one is left over. Two or more would be lost, which the
+        // double-fish and treasure options turn from a rare event into a regular one.
+        private void KeepSurplusFish(FishingRod rod)
+        {
+            if (rod is { showingTreasure: true })
+            {
+                if (!Config.Enabled) return;
+
+                // Only the treasure and derby tag animations carry a leftover count here.
+                foreach (var animation in rod.animations)
+                {
+                    if (animation.extraInfoForEndBehavior <= 0) continue;
+                    _surplusFish = Math.Max(_surplusFish, animation.extraInfoForEndBehavior);
+                    animation.extraInfoForEndBehavior = 1;
+                }
+                return;
+            }
+
+            // The menu opens in the same update that ends showingTreasure, so the count never
+            // outlives its own catch.
+            if (_surplusFish > 0 && rod?.whichFish != null &&
+                Game1.activeClickableMenu is ItemGrabMenu menu && menu.context == rod)
+            {
+                var items = menu.ItemsToGrabMenu.actualInventory;
+                var fish = items.FirstOrDefault(item => item?.QualifiedItemId == rod.whichFish.QualifiedItemId);
+                if (fish == null)
+                {
+                    // The Desert Festival's Golden Bobber clears the chest, fish included.
+                    fish = rod.whichFish.CreateItemOrErrorItem(1, rod.fishQuality);
+                    fish.SetFlagOnPickup = rod.setFlagOnCatch;
+                    items.Add(fish);
+                }
+                fish.Stack = _surplusFish;
+            }
+            _surplusFish = 0;
+        }
+
         private void UpdateFishingTreasureAutoCollect()
         {
             if (Game1.activeClickableMenu is not ItemGrabMenu grab || grab.context is not FishingRod ||
@@ -1378,6 +1421,7 @@ namespace EideeEasyFishing
             Disable();
             ResetBubbleCastAssist();
             _autoCollectDeferredMenu = null;
+            _surplusFish = 0;
             _chargingRod = null;
         }
     }

@@ -14,6 +14,7 @@
     "movement_stops_recast": "PASS",
     "toggle_during_charge": "PASS",
     "played_catch_counts": "PASS",
+    "full_inventory_keeps_every_fish": "PASS",
     "first_flight_movement_cancels_loop": "PASS",
     "landed_movement_cancels_loop": "PASS",
     "treasure_auto_collected": "PASS",

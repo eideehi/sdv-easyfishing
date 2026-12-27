@@ -37,6 +37,7 @@ namespace EideeEasyFishing.SmokeTest
         public const string MovementStopsRecastId = "movement_stops_recast";
         public const string ToggleDuringChargeId = "toggle_during_charge";
         public const string PlayedCatchCountsId = "played_catch_counts";
+        public const string FullInventoryKeepsEveryFishId = "full_inventory_keeps_every_fish";
         public const string FirstFlightMovementCancelsLoopId = "first_flight_movement_cancels_loop";
         public const string LandedMovementCancelsLoopId = "landed_movement_cancels_loop";
         public const string TreasureAutoCollectedId = "treasure_auto_collected";
@@ -70,6 +71,7 @@ namespace EideeEasyFishing.SmokeTest
             new SmokeCheck(MovementStopsRecastId, new[] { GameplayGroup, StopGroup }, false, 90000, NoScenario, GameplayChecks.MovementStopsRecast),
             new SmokeCheck(ToggleDuringChargeId, new[] { RegressionGroup }, true, 60000, NoScenario, GameplayChecks.ToggleDuringCharge),
             new SmokeCheck(PlayedCatchCountsId, new[] { RegressionGroup }, true, 180000, NoScenario, GameplayChecks.PlayedCatchCounts),
+            new SmokeCheck(FullInventoryKeepsEveryFishId, new[] { RegressionGroup }, true, 240000, NoScenario, GameplayChecks.FullInventoryKeepsEveryFish),
             new SmokeCheck(FirstFlightMovementCancelsLoopId, new[] { CancelGroup }, true, 60000, NoScenario, GameplayChecks.FirstFlightMovementCancelsLoop),
             new SmokeCheck(LandedMovementCancelsLoopId, new[] { GameplayGroup, CancelGroup }, false, 60000, NoScenario, GameplayChecks.LandedMovementCancelsLoop),
             new SmokeCheck(TreasureAutoCollectedId, new[] { GameplayGroup, RegressionGroup }, false, 120000, NoScenario, GameplayChecks.TreasureAutoCollected),
