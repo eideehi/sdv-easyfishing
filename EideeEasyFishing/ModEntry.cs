@@ -1275,15 +1275,15 @@ namespace EideeEasyFishing
 
         private int GetDesiredFishCaughtCount(FishingRod rod, BobberBar bar, bool skip)
         {
-            if (rod.bossFish || bar.bossFish)
-            {
-                return 1;
-            }
-
-            // In 1.6, Challenge Bait can override the usual double-fish result with its remaining fish count.
+            // As in BobberBar, Challenge Bait's remaining fish count wins even for a legendary fish.
             if (bar.challengeBaitFishes > 0)
             {
                 return bar.challengeBaitFishes;
+            }
+
+            if (rod.bossFish || bar.bossFish)
+            {
+                return 1;
             }
 
             var wild = rod.GetBait()?.QualifiedItemId == WildBaitQualifiedItemId;
