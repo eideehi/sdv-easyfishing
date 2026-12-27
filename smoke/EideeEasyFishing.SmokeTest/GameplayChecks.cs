@@ -62,6 +62,7 @@ namespace EideeEasyFishing.SmokeTest
         private const int ClockTimeoutMs = 20000;
         private const int LastStopTime = 2550;
         private const int MaxCatchAttempts = 6;
+        private const string MagicBaitId = "(O)908";
 
         // From the Beach pier spot facing up, a cast at the minimum distance lands on the pier's
         // planks (83,38). A cast released at this power, or a little above it, flies that minimum
@@ -243,6 +244,66 @@ namespace EideeEasyFishing.SmokeTest
             if (!wait.Met) problems.Add("the game menu did not open");
             AddStopProblems(mod, notice, CastMonitor.All.Where(record => record.StartTick >= reachedTick).ToList(), problems);
             Report(context, problems, $"stop time={stopTime} reached at tick {reachedTick} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"} {DescribeLoop(mod)} hud={Hud.DescribeAll()}");
+        }
+
+        /// <summary>
+        /// The stop time is reached while an armed loop waits for a bite that never comes. The line
+        /// is reeled in, the swapped bait goes back, and the game menu opens. A manual cast after
+        /// that shows the notice, does not arm the loop and stays in the water.
+        /// </summary>
+        public static IEnumerable<object> StopTimeReelsInWaitingLine(CheckContext context)
+        {
+            if (!TryRequireLoop(context, out ModAccess mod)) yield break;
+            if (!PrepareLoopCast(context, mod, out _)) yield break;
+            if (!mod.TrySetConfig("AlwaysMagicBait", true, context.Cleanup, out string error))
+            {
+                context.Fail(error);
+                yield break;
+            }
+            var rod = ItemRegistry.Create<FishingRod>("(T)IridiumRod");
+            var bait = ItemRegistry.Create<StardewValley.Object>("(O)685", 5);
+            rod.attachments[0] = bait;
+            Game1.player.Items[Game1.player.CurrentToolIndex] = rod;
+
+            var cast = new LandedCast();
+            foreach (object step in CastAt(context, RecastChecks.GoToBeach, cast)) yield return step;
+            for (int tick = 0; tick < 2; tick++) yield return null;
+            if (!cast.Ok || !LoopArmed(mod) || !rod.isFishing || rod.GetBait()?.QualifiedItemId != MagicBaitId)
+            {
+                context.Fail($"positive control failed: no armed loop waiting with Magic Bait ({cast.Detail}) bait={rod.GetBait()?.QualifiedItemId} {DescribeLoop(mod)}");
+                yield break;
+            }
+
+            string notice = Notice(mod, TimeNoticeKey);
+            Hud.Remove(notice);
+            int stopTime = Game1.timeOfDay, stopTick = Game1.ticks;
+            mod.TrySetConfig("StopAutoRecastAtTime", stopTime, context.Cleanup, out _);
+            var wait = new WaitResult();
+            foreach (object step in WaitForStopMenu(context, wait)) yield return step;
+            int menuTick = Game1.ticks;
+
+            var problems = new List<string>();
+            if (!wait.Met) problems.Add("the game menu did not open");
+            AddStopProblems(mod, notice, CastMonitor.All.Where(record => record.StartTick >= stopTick).ToList(), problems);
+            if (cast.Record.Caught) problems.Add("the empty line caught something");
+            if (rod.GetBait() != bait || bait.Stack != 5) problems.Add($"the bait is now {rod.GetBait()?.QualifiedItemId}x{rod.GetBait()?.Stack}");
+            string state = $"stop time={stopTime} menu after {menuTick - stopTick} ticks {DescribeLoop(mod)}";
+            if (problems.Count > 0)
+            {
+                Report(context, problems, state);
+                yield break;
+            }
+
+            Game1.exitActiveMenu();
+            Hud.Remove(notice);
+            var late = new LandedCast();
+            foreach (object step in CastAt(context, RecastChecks.GoToBeach, late)) yield return step;
+            for (int tick = 0; tick < 120; tick++) yield return null;
+            if (!late.Ok) problems.Add($"the manual cast after the stop time did not land ({late.Detail})");
+            else if (!rod.isFishing || Game1.activeClickableMenu != null) problems.Add("the manual cast after the stop time was ended");
+            if (LoopArmed(mod)) problems.Add("the manual cast after the stop time armed the loop");
+            if (!Hud.Has(notice)) problems.Add("the manual cast after the stop time showed no notice");
+            Report(context, problems, $"{state} | later cast: {late.Record?.Describe()} isFishing={rod.isFishing} menu={Game1.activeClickableMenu?.GetType().Name ?? "none"}");
         }
 
         /// <summary>

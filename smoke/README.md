@@ -21,7 +21,7 @@ scripts/smoke-run.sh --session harness,world-recast,gameplay,fair,ice --profile 
 scripts/smoke-run.sh --mod-checkout /path/to/checkout --session harness,world-recast,fair,ice
 
 # Regression checks for the main branch, including mid-charge disable and in-flight cancellation.
-scripts/smoke-run.sh --session harness,regression,stop,played_catch_counts,full_inventory_keeps_every_fish,toggle_during_charge,first_flight_movement_cancels_loop,landed_movement_cancels_loop --lang ja --profile main
+scripts/smoke-run.sh --session harness,regression,stop,stop_time_reels_in_waiting_line,played_catch_counts,full_inventory_keeps_every_fish,toggle_during_charge,first_flight_movement_cancels_loop,landed_movement_cancels_loop --lang ja --profile main
 
 # Two local players in the same game. No controller or second game installation needed.
 scripts/smoke-run.sh --session multiplayer --lang ja --profile main
@@ -52,7 +52,7 @@ Inspect `out/summary.json` for the per-player results, `out/split_screen_fishing
 
 ### Expected outcomes per build
 
-`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for the current `main` checkout. The checks `played_catch_counts`, `full_inventory_keeps_every_fish`, `toggle_during_charge` and `first_flight_movement_cancels_loop` cover fixes since v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
+`smoke/profiles/<build>.json` lists the outcome each check should have on a build: `main.json` for the current `main` checkout. The checks `stop_time_reels_in_waiting_line`, `played_catch_counts`, `full_inventory_keeps_every_fish`, `toggle_during_charge` and `first_flight_movement_cancels_loop` cover fixes since v1.4.0. The profile also lists `i18n_keys_complete`, the translation key check the launcher runs before the game. Every listed check should pass, except `harness_language_applied` (SKIP without `--lang`) and `selftest_timeout` (always FAIL). On `main`, the positive controls (the cast driver, the first manual cast and its catch in each scenario, the contest screenshots) must still pass. If one fails, the harness or the game changed, not the feature.
 
 ### Self-tests and controls
 
@@ -96,6 +96,7 @@ With `control_auto_recast_off`, automatic recasting stays off in that launch. `w
 | `world_recast_continues` | `gameplay`, `regression` | After one manual cast and its catch at the Beach, at least two automatic casts land. The released power is not compared, so it passes on any build that recasts. |
 | `stamina_stop_opens_game_menu` | `gameplay`, `stop` | From an armed loop at the Beach (first catch done, one automatic cast seen), stamina is set to the cost of one cast. The loop stops, the game menu opens, the stamina notice shows, no further cast starts and the player is not exhausted. |
 | `stop_time_stops_recast` | `gameplay`, `stop` | From an armed loop, the stop time is set to the next 10-minute mark. No cast starts once the clock reaches it, the loop stops with the game menu open and the stop-time notice shows. |
+| `stop_time_reels_in_waiting_line` | by id only | The stop time is reached while an armed loop waits for a bite that never comes. The empty line is reeled in, the original bait is back on the rod and the game menu opens. A manual cast after that shows the notice, does not arm the loop and stays in the water. |
 | `movement_stops_recast` | `gameplay`, `stop` | From an armed loop, simulated movement input walks the player east along the pier between two casts. The loop stops with the build's no-water notice and no further cast starts. |
 | `toggle_during_charge` | by id only | Disable the mod during a forced full charge and verify a partial cast with the same rod while the mod is off. |
 | `played_catch_counts` | by id only | With Magic Bait and Curiosity Lure enabled and the tackle slot occupied, the played minigame retains the Cork Bobber and yields three fish for Challenge Bait and two for ordinary bait with forced doubles. Check the count at pull and hold-up, the original attachments and one bait consumed per cast. |

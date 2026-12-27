@@ -40,7 +40,7 @@
   "config.auto-recast.name": "Auto Recast",
   "config.auto-recast.description": "Disabled by default. Starts only after you cast manually and advances the catch display automatically. You can always stop it with your menu key or a movement key, and it always stops before your stamina runs out.",
   "config.stop-auto-recast-at-time.name": "Stop Auto Recast At Time",
-  "config.stop-auto-recast-at-time.description": "Sets an optional time when Auto Recast stops and opens the game menu. While the menu is open, time pauses only in single-player.",
+  "config.stop-auto-recast-at-time.description": "Sets an optional time when Auto Recast stops and opens the game menu. A fish that is already hooked is finished first, so leave some time before 2:00 AM. While the menu is open, time pauses only in single-player.",
   "config.stop-auto-recast-at-time.disabled": "Disabled",
   "config.auto-collect-fishing-treasure.name": "Auto Collect Fishing Treasure",
   "config.auto-collect-fishing-treasure.description": "Moves items from fishing treasure and catch menus into your inventory automatically. If anything does not fit, the menu stays open showing the remaining items, and the mod does not touch it again until you close it yourself.",

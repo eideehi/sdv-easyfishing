@@ -40,7 +40,7 @@
   "config.auto-recast.name": "自動で再キャストする",
   "config.auto-recast.description": "初期設定では無効です。自分でキャストした後にのみ開始し、釣った魚の表示を自動で進めます。メニューキーまたは移動キーでいつでも停止でき、スタミナが尽きる前には必ず停止します。",
   "config.stop-auto-recast-at-time.name": "自動再キャストを停止する時刻",
-  "config.stop-auto-recast-at-time.description": "自動再キャストを停止してゲームメニューを開く時刻を任意で設定します。メニューを開いている間に時間が止まるのはシングルプレイのみです。",
+  "config.stop-auto-recast-at-time.description": "自動再キャストを停止してゲームメニューを開く時刻を任意で設定します。すでに掛かっている魚は最後まで釣るため、午前2時までに余裕のある時刻にしてください。メニューを開いている間に時間が止まるのはシングルプレイのみです。",
   "config.stop-auto-recast-at-time.disabled": "無効",
   "config.auto-collect-fishing-treasure.name": "釣りの宝物を自動で回収する",
   "config.auto-collect-fishing-treasure.description": "釣りの宝物や釣果メニューのアイテムを自動でインベントリへ移します。入りきらないアイテムがある場合は、残りのアイテムを表示したままメニューが開き続け、自分で閉じるまでModは一切操作しません。",

@@ -728,9 +728,13 @@ namespace EideeEasyFishing
             }
 
             var player = Game1.player;
+            var stopTime = GetEffectiveStopTime(Config.StopAutoRecastAtTime);
+            var stopTimeReached = stopTime != 0 && Game1.timeOfDay >= stopTime;
             if (_autoRecastRod == null)
             {
-                if (startedCast) _autoRecastRod = currentRod;
+                // Past the stop time the player can still fish by hand, but no loop starts.
+                if (stopTimeReached) ShowAutoRecastNotice(I18n.Message_AutoRecast_Stopped_Time());
+                else _autoRecastRod = currentRod;
                 return;
             }
 
@@ -772,10 +776,7 @@ namespace EideeEasyFishing
                 return;
             }
 
-            var stopTime = GetEffectiveStopTime(Config.StopAutoRecastAtTime);
-            if (stopTime != 0 &&
-                Game1.timeOfDay >= stopTime &&
-                !_autoRecastStopPending)
+            if (stopTimeReached && !_autoRecastStopPending)
             {
                 _autoRecastStopPending = true;
                 ShowAutoRecastNotice(I18n.Message_AutoRecast_Stopped_Time());
@@ -811,10 +812,17 @@ namespace EideeEasyFishing
 
             if (_autoRecastStopPending)
             {
-                if (readyToRecast && Game1.activeClickableMenu == null)
+                if (readyToRecast)
                 {
                     Game1.activeClickableMenu = new GameMenu();
                     ClearAutoRecast();
+                }
+                else if (autoRecastRod.isFishing && !autoRecastRod.isNibbling && !autoRecastRod.isReeling &&
+                         !autoRecastRod.pullingOutOfWater && !autoRecastRod.hit)
+                {
+                    // The wait for a bite can outlast the time left before the 2:00 AM pass-out.
+                    // Reel the empty line in, so that the menu opens once the rod is idle.
+                    Farmer.useTool(player);
                 }
                 return;
             }
@@ -1076,7 +1084,8 @@ namespace EideeEasyFishing
         // vanilla Game1.UpdateOther pass-out check (timeOfDay >= 2600) runs inside the game update,
         // before SMAPI raises UpdateTicked where this loop opens its stop menu, so a 2600 threshold
         // could pass the player out before the clock-freezing menu ever opens. Stopping one step
-        // earlier keeps the menu-open safety guaranteed in single-player.
+        // earlier leaves time to reel in an empty line. A fish that is already hooked is finished
+        // first, so a long minigame can still run past 2:00 AM.
         private static bool IsValidStopTime(int time)
         {
             return time >= 600 && time <= 2550 && time % 10 == 0 && time % 100 <= 50;

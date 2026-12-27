@@ -34,6 +34,7 @@ namespace EideeEasyFishing.SmokeTest
         public const string WorldRecastContinuesId = "world_recast_continues";
         public const string StaminaStopOpensGameMenuId = "stamina_stop_opens_game_menu";
         public const string StopTimeStopsRecastId = "stop_time_stops_recast";
+        public const string StopTimeReelsInWaitingLineId = "stop_time_reels_in_waiting_line";
         public const string MovementStopsRecastId = "movement_stops_recast";
         public const string ToggleDuringChargeId = "toggle_during_charge";
         public const string PlayedCatchCountsId = "played_catch_counts";
@@ -68,6 +69,7 @@ namespace EideeEasyFishing.SmokeTest
             new SmokeCheck(WorldRecastContinuesId, new[] { GameplayGroup, RegressionGroup }, false, 90000, NoScenario, GameplayChecks.WorldRecastContinues),
             new SmokeCheck(StaminaStopOpensGameMenuId, new[] { GameplayGroup, StopGroup }, false, 90000, NoScenario, GameplayChecks.StaminaStopOpensGameMenu),
             new SmokeCheck(StopTimeStopsRecastId, new[] { GameplayGroup, StopGroup }, false, 90000, NoScenario, GameplayChecks.StopTimeStopsRecast),
+            new SmokeCheck(StopTimeReelsInWaitingLineId, new[] { StopGroup }, true, 90000, NoScenario, GameplayChecks.StopTimeReelsInWaitingLine),
             new SmokeCheck(MovementStopsRecastId, new[] { GameplayGroup, StopGroup }, false, 90000, NoScenario, GameplayChecks.MovementStopsRecast),
             new SmokeCheck(ToggleDuringChargeId, new[] { RegressionGroup }, true, 60000, NoScenario, GameplayChecks.ToggleDuringCharge),
             new SmokeCheck(PlayedCatchCountsId, new[] { RegressionGroup }, true, 180000, NoScenario, GameplayChecks.PlayedCatchCounts),

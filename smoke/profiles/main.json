@@ -11,6 +11,7 @@
     "world_recast_continues": "PASS",
     "stamina_stop_opens_game_menu": "PASS",
     "stop_time_stops_recast": "PASS",
+    "stop_time_reels_in_waiting_line": "PASS",
     "movement_stops_recast": "PASS",
     "toggle_during_charge": "PASS",
     "played_catch_counts": "PASS",
