@@ -517,6 +517,7 @@ if sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}" &
     [[ ! -e "$data/ErrorLogs/SMAPI-crash.txt" ]] &&
     grep -q 'run crash' "$run_dir/errorlogs/SMAPI-crash.txt" &&
     grep -q 'run smapi log' "$run_dir/errorlogs/SMAPI-latest.txt" &&
+    [[ "$(cat "$run_dir/settings-replaced/startup_preferences")" == rewritten && ! -e "$run_dir/settings-replaced/default_options" ]] &&
     sms_compare_session "$data" "$game" "$run_dir" "$run_dir/snapshots" ""; then
     ok
 else bad "restore incomplete: $(cat "$run_dir/comparison.txt" 2>/dev/null)"; fi
@@ -534,6 +535,20 @@ if ! (
 ) && grep -q 'retain this log' "$data/ErrorLogs/SMAPI-latest.txt" &&
     sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}" &&
     same_as_orig ErrorLogs/SMAPI-latest.txt; then ok; else bad "log lost or retry failed"; fi
+
+begin "safety: a failed settings archive leaves the current settings in place for retry"
+make_fixture; prepare_function_run
+mapfile -t prelogs <"$run_dir/snapshots/errorlogs-files.txt"
+printf 'retain these settings\n' >"$data/startup_preferences"
+if ! (
+    cp() {
+        [[ "${!#}" != "$run_dir/settings-replaced/"* ]] || return 1
+        command cp "$@"
+    }
+    sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}"
+) && grep -q 'retain these settings' "$data/startup_preferences" &&
+    sms_restore_user_files "$data" "$run_dir" "$run_dir/backup" "${prelogs[@]}" &&
+    same_as_orig startup_preferences; then ok; else bad "settings lost or retry failed"; fi
 
 begin "safety: a new non-SMAPI file in ErrorLogs is left in place and reported"
 make_fixture; prepare_function_run

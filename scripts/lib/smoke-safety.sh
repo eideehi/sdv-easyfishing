@@ -489,8 +489,9 @@ sms_copy_run_logs() {
 # happen: SMAPI-* files in ErrorLogs that did not exist before the run are
 # moved into <run_dir>/errorlogs; pre-run ErrorLogs files the run changed are
 # copied there and then restored; pre-run files the run removed are put back;
-# settings files are restored from their backups, and a settings file that did
-# not exist before the run is moved into <run_dir>/settings-created. Any other
+# settings files that changed are copied into <run_dir>/settings-replaced and
+# then restored from their backups, and a settings file that did not exist
+# before the run is moved into <run_dir>/settings-created. Any other
 # new file is left for the comparison to report. Arguments after the third are
 # the pre-run ErrorLogs file names.
 sms_restore_user_files() {
@@ -537,6 +538,15 @@ sms_restore_user_files() {
         fi
         if [[ -f "$backup_dir/settings/$name" ]]; then
             if ! cmp -s -- "$backup_dir/settings/$name" "$data_dir/$name"; then
+                if [[ -f "$data_dir/$name" ]]; then
+                    # After an interrupted run these can be settings the user changed later.
+                    dest="$(sms_free_name "$run_dir/settings-replaced" "$name")"
+                    if ! mkdir -p -- "$run_dir/settings-replaced" ||
+                        ! cp --preserve=timestamps -- "$data_dir/$name" "$run_dir/settings-replaced/$dest"; then
+                        failed=1
+                        continue
+                    fi
+                fi
                 cp --preserve=timestamps -- "$backup_dir/settings/$name" "$data_dir/$name" || failed=1
             fi
         elif [[ -f "$data_dir/$name" ]] && grep -qx "absent $name" "$run_dir/snapshots/settings.txt"; then
